@@ -6,9 +6,9 @@ To create a key:
 
 | Platform | Supported | Tested |
 |---|---|---|
-| macOS (Intel or Apple Silicon) with Homebrew | yes | not yet |
-| Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes | not yet |
-| Windows, through WSL 1 ([see below](#windows-wsl)) | yes | not yet |
+| macOS (Intel or Apple Silicon) with Homebrew | yes | yes |
+| Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes | `apt-get` (Debian) |
+| Windows, through WSL 1 ([see below](#windows-wsl)) | yes | yes |
 | Windows, in Git Bash, PowerShell or the command prompt | no | |
 
 Machines booted with the seed: x86_64, BIOS or UEFI.
