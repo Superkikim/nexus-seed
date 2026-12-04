@@ -30,14 +30,7 @@ The official Debian stable live `standard` image (no desktop), unmodified apart 
 
 Requirements: Bash, `curl`, `xorriso`, `qrencode`.
 
-Missing dependencies are handled as follows:
-
-1. The script detects the package manager: `brew`, `apt-get`, `dnf`, `pacman` or `zypper`.
-2. It asks a single question, for example `Missing: xorriso qrencode. Install them with apt-get (requires sudo)? [y/N]`. The mention of `sudo` appears only when it is needed.
-3. If the answer is yes, it installs them non-interactively (`-y`, `--noconfirm`, `--non-interactive`). `sudo` may still ask for a password.
-4. If the answer is no, the installation fails or no package manager is found, the script exits with an error and lists the packages to install manually.
-
-On Arch-based systems, `xorriso` is provided by the `libisoburn` package.
+Missing dependencies can be installed by the script after a single confirmation: see [installation](installation.md#dependencies).
 
 Each key has its own TOTP secret, so a key can be traced and revoked on its own. The secret is stored by the receiver and the authenticator only, never on the key. Keys are simplest to create on the receiver's machine; otherwise the secret must be copied to the receiver.
 
@@ -82,9 +75,7 @@ Firewall (`nftables`): everything is blocked except what is listed.
 
 ## Remaining risks
 
-- **A modified key handed back**: someone may point it at their own receiver, then capture the machine and the code typed into it. Never use a key that left your hands; create a new one.
-- **Someone in the room** may see the code being typed.
-- **Hardware details are declared by the machine** (serial numbers, MAC addresses) and can be faked. They are informational.
+See [security](security.md#remaining-risks).
 
 ## After approval
 

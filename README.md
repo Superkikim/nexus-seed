@@ -1,35 +1,29 @@
 # nexus-seed
 
-A hardened, bootable Debian USB seed that announces bare-metal machines to your automation tool.
+A hardened, bootable Debian USB seed that brings bare-metal machines under the control of your automation tool.
 
-> **Status:** early stage. The goals below describe what the project is meant to do; no tooling is available yet.
+> **Status:** under development (0.1.0). Only the dependency check of `nexus-seed create` works so far.
 
-## Goals
+## How it works
 
-- **One command:** prepare a bootable USB key without manual steps.
-- **Live system:** nothing is installed by the seed itself.
-- **Headless:** no screen or keyboard needed on the target machine.
-- **Approved on site:** the operator types a code from an authenticator app on the console.
-- **Nothing secret on the key:** a lost or copied key is useless on its own.
-- **Hardened:** firewalled before it reaches the network, SSH by key only, opened to the controller after approval.
-- **Tool-agnostic:** everything else is done over SSH. Ansible comes first.
+1. `nexus-seed create` prepares a USB key from the official Debian live image.
+2. You boot a machine on it. The seed asks for a code from your authenticator app.
+3. Once the code is approved, the seed opens SSH to your controller only.
+4. Your tool (Ansible, OpenTofu, a Python script) takes over.
 
-## Requirements
-
-- To create a key: Bash, `curl`, `xorriso`, `qrencode`.
-- On the controller: Python 3 for the receiver.
-- On site: console access to each machine (screen and keyboard, or a BMC virtual console), and an authenticator app.
-
-## Base image
-
-nexus-seed is built on the official Debian live image, which includes non-free firmware for broader hardware support. The project itself is open source.
+The USB key holds no secret: lost or copied, it is useless without your authenticator.
 
 ## Documentation
 
-- [Design](docs/design.md)
-- [Approval request](docs/approval.md)
-- [Development workflow](docs/development.md)
+| Page | Content |
+|---|---|
+| [Installation](docs/installation.md) | Requirements, supported platforms, dependencies |
+| [Usage](docs/usage.md) | Commands and the operator workflow |
+| [Design](docs/design.md) | How the seed works, step by step |
+| [Security](docs/security.md) | What is protected, and the remaining risks |
+| [Approval protocol](docs/approval.md) | Request format, to write your own receiver |
+| [Development](docs/development.md) | Branches, versions, releases |
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © Akim Sissaoui
