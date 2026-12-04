@@ -1,0 +1,38 @@
+# Local resources (never committed)
+local_resources/
+
+# Build outputs and downloaded images
+build/
+dist/
+out/
+cache/
+*.iso
+*.img
+*.raw
+*.qcow2
+*.vmdk
+*.img.xz
+*.img.gz
+*.img.zst
+
+# Secrets and keys
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*~
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
