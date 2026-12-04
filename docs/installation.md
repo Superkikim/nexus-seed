@@ -23,7 +23,9 @@ cd nexus-seed
 
 ## Windows (WSL)
 
-On Windows, `nexus-seed` runs in a Debian system provided by WSL 1 (Windows Subsystem for Linux). WSL 1 also works in virtual machines.
+On Windows, `nexus-seed` runs in a Debian system provided by WSL 1 (Windows Subsystem for Linux).
+
+Why WSL 1 rather than WSL 2: WSL 1 needs no hardware virtualization, so it works on any Windows 10 or 11 machine, physical or virtual, x64 or ARM64. WSL 2 brings nothing to `nexus-seed`. If you already use WSL 2, it works as well.
 
 1. Open **PowerShell as administrator** and enable WSL 1:
    ```powershell
