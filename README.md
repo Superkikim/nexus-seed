@@ -2,7 +2,7 @@
 
 A hardened, bootable Debian USB seed that brings bare-metal machines under the control of your automation tool.
 
-> **Status:** under development (0.1.0). Only the dependency check of `nexus-seed create` works so far.
+> **Status:** under development (0.1.0). Only the dependency check of `nexus-seed create` works so far. Platforms are listed as tested once validated: see [installation](docs/installation.md#supported-platforms).
 
 ## How it works
 

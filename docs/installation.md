@@ -4,12 +4,12 @@
 
 To create a key:
 
-| Platform | Supported |
-|---|---|
-| macOS (Intel or Apple Silicon) with Homebrew | yes |
-| Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes |
-| Windows, through WSL ([see below](#windows-wsl)) | to be tested |
-| Windows, in Git Bash, PowerShell or the command prompt | no |
+| Platform | Supported | Tested |
+|---|---|---|
+| macOS (Intel or Apple Silicon) with Homebrew | yes | not yet |
+| Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes | not yet |
+| Windows, through WSL 1 ([see below](#windows-wsl)) | yes | not yet |
+| Windows, in Git Bash, PowerShell or the command prompt | no | |
 
 Machines booted with the seed: x86_64, BIOS or UEFI.
 
