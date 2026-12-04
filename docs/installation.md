@@ -8,7 +8,7 @@ To create a key:
 |---|---|
 | macOS (Intel or Apple Silicon) with Homebrew | yes |
 | Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes |
-| Windows, through WSL | to be tested |
+| Windows, through WSL ([see below](#windows-wsl)) | to be tested |
 | Windows, in Git Bash, PowerShell or the command prompt | no |
 
 Machines booted with the seed: x86_64, BIOS or UEFI.
@@ -20,6 +20,38 @@ git clone https://github.com/Superkikim/nexus-seed
 cd nexus-seed
 ./nexus-seed --help
 ```
+
+## Windows (WSL)
+
+On Windows, `nexus-seed` runs in WSL (Windows Subsystem for Linux), which provides a Debian system inside Windows.
+
+1. Open **PowerShell as administrator** and run:
+   ```powershell
+   wsl --install -d Debian
+   ```
+2. Restart Windows when asked.
+3. Debian opens and asks for a user name and a password. They are only used inside WSL.
+4. In the Debian window, install Git and get nexus-seed:
+   ```sh
+   sudo apt update && sudo apt install -y git
+   cd ~
+   git clone https://github.com/Superkikim/nexus-seed
+   cd nexus-seed
+   ./nexus-seed --help
+   ```
+
+Later, open Debian from the Start menu, or type `wsl` in PowerShell.
+
+Clone into your Debian home folder (`~`), not into a Windows folder such as `/mnt/c/...`: scripts may not run correctly there.
+
+If step 1 fails with an error about virtualization, which can happen in a virtual machine, use WSL 1 instead:
+
+```powershell
+wsl --set-default-version 1
+wsl --install -d Debian
+```
+
+Writing the USB key from WSL is not supported yet.
 
 ## Dependencies
 
