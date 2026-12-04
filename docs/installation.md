@@ -23,15 +23,20 @@ cd nexus-seed
 
 ## Windows (WSL)
 
-On Windows, `nexus-seed` runs in WSL (Windows Subsystem for Linux), which provides a Debian system inside Windows.
+On Windows, `nexus-seed` runs in a Debian system provided by WSL 1 (Windows Subsystem for Linux). WSL 1 also works in virtual machines.
 
-1. Open **PowerShell as administrator** and run:
+1. Open **PowerShell as administrator** and enable WSL 1:
    ```powershell
+   wsl --install --enable-wsl1 --no-distribution
+   ```
+2. Restart Windows.
+3. In **PowerShell as administrator**, install Debian on WSL 1:
+   ```powershell
+   wsl --set-default-version 1
    wsl --install -d Debian
    ```
-2. Restart Windows when asked.
-3. Debian opens and asks for a user name and a password. They are only used inside WSL.
-4. In the Debian window, install Git and get nexus-seed:
+4. Debian opens and asks for a user name and a password. They are only used inside WSL.
+5. In the Debian window, install Git and get nexus-seed:
    ```sh
    sudo apt update && sudo apt install -y git
    cd ~
@@ -43,17 +48,6 @@ On Windows, `nexus-seed` runs in WSL (Windows Subsystem for Linux), which provid
 Later, open Debian from the Start menu, or type `wsl` in PowerShell.
 
 Clone into your Debian home folder (`~`), not into a Windows folder such as `/mnt/c/...`: scripts may not run correctly there.
-
-If WSL reports that virtualization is not enabled, which happens in most virtual machines, use WSL 1 instead. In PowerShell as administrator:
-
-```powershell
-wsl --set-default-version 1
-wsl -l -v                       # lists the installed distributions
-wsl --set-version Debian 1      # if Debian is listed with version 2
-wsl --install -d Debian         # if Debian is not listed
-```
-
-Then continue from step 3.
 
 Writing the USB key from WSL is not supported yet.
 
