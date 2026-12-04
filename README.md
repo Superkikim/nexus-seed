@@ -1,20 +1,33 @@
 # nexus-seed
 
-Build headless, hardened OS install images in one command. Pick a release, inject your SSH key, boot any machine straight onto your LAN. Debian-based distributions first.
+A hardened, bootable Debian USB seed that announces bare-metal machines to your automation tool.
 
-> **Status:** early stage. The goals below describe what the project is meant to do; no build tooling is available yet.
+> **Status:** early stage. The goals below describe what the project is meant to do; no tooling is available yet.
 
 ## Goals
 
-- **One command:** build a ready-to-boot install image without manual steps.
+- **One command:** prepare a bootable USB key without manual steps.
+- **Live system:** nothing is installed by the seed itself.
 - **Headless:** no screen or keyboard needed on the target machine.
-- **Hardened:** secure defaults from the first boot.
-- **Your SSH key:** injected at build time, so you can log in right away.
-- **LAN-ready:** the machine boots straight onto your network.
-- **Debian-based first:** other distributions may follow.
+- **Approved on site:** the operator types a code from an authenticator app on the console.
+- **Nothing secret on the key:** a lost or copied key is useless on its own.
+- **Hardened:** firewalled before it reaches the network, SSH by key only, opened to the controller after approval.
+- **Tool-agnostic:** everything else is done over SSH. Ansible comes first.
+
+## Requirements
+
+- To create a key: Bash, `curl`, `xorriso`, `qrencode`.
+- On the controller: Python 3 for the receiver.
+- On site: console access to each machine (screen and keyboard, or a BMC virtual console), and an authenticator app.
+
+## Base image
+
+nexus-seed is built on the official Debian live image, which includes non-free firmware for broader hardware support. The project itself is open source.
 
 ## Documentation
 
+- [Design](docs/design.md)
+- [Approval request](docs/approval.md)
 - [Development workflow](docs/development.md)
 
 ## License

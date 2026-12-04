@@ -1,0 +1,109 @@
+# Design
+
+## Purpose
+
+A reusable USB key that boots a bare-metal x86_64 machine into a hardened Debian live system. The operator approves the machine on site with a code from an authenticator app. A controller then connects over SSH and does everything else with the tool of the user's choice, including any installation to disk.
+
+The seed is never installed and does not touch the disks on its own.
+
+## Principles
+
+- **The USB key holds no secret.** A lost or copied key is useless without the operator's authenticator. When in doubt about a key, discard it and create a new one.
+- **Nothing is reachable before approval.**
+- **Tool-agnostic.** Ansible, OpenTofu and Python are the documented examples; only open source tools are used.
+- **The operator has console access**: screen and keyboard, or a BMC virtual console. It is needed anyway to choose the USB key at boot on most machines.
+
+## Base image
+
+The official Debian stable live `standard` image (no desktop), unmodified apart from the additions below. It includes non-free firmware, kept on purpose: the seed should boot on as much hardware as possible.
+
+## Creating a key
+
+```sh
+./nexus-seed create --name rack-a --receiver 192.168.1.10
+```
+
+1. Download the Debian live ISO and verify its checksum.
+2. Use `xorriso` to add the boot scripts and a configuration: the key's name and ID, the receiver's address and certificate. The live filesystem is not rebuilt.
+3. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app.
+4. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused.
+
+Requirements: Bash, `curl`, `xorriso`, `qrencode`.
+
+Missing dependencies are handled as follows:
+
+1. The script detects the package manager: `brew`, `apt-get`, `dnf`, `pacman` or `zypper`.
+2. It asks a single question, for example `Missing: xorriso qrencode. Install them with apt-get (requires sudo)? [y/N]`. The mention of `sudo` appears only when it is needed.
+3. If the answer is yes, it installs them non-interactively (`-y`, `--noconfirm`, `--non-interactive`). `sudo` may still ask for a password.
+4. If the answer is no, the installation fails or no package manager is found, the script exits with an error and lists the packages to install manually.
+
+On Arch-based systems, `xorriso` is provided by the `libisoburn` package.
+
+Each key has its own TOTP secret, so a key can be traced and revoked on its own. The secret is stored by the receiver and the authenticator only, never on the key. Keys are simplest to create on the receiver's machine; otherwise the secret must be copied to the receiver.
+
+## Boot sequence
+
+The order matters. If a step fails, the following ones do not run and the machine stays closed.
+
+1. Load the firewall: nothing inbound.
+2. Bring up the network (DHCP), outbound only.
+3. Show the key's name and ask for the approval code on the console.
+4. Send the code and the machine record to the receiver over HTTPS, checking its certificate.
+5. Rejected: show `REJECTED` and ask again. Approved: show `APPROVED` and the machine's address.
+6. Install the required packages (SSH server, Python 3 for Ansible, installation tools).
+7. Add the controller's public key, received with the approval, and open SSH to the controller only.
+
+The seed needs Internet access at every boot.
+
+## Approval
+
+The receiver checks the code against the TOTP secret of the key that sent it.
+
+- A code only approves the request that carried it.
+- After 3 failures, the receiver imposes a delay.
+- The current code can approve several machines within its 30-second window, so an operator does not wait between servers.
+- The receiver's clock must be right; the seed's clock does not matter.
+
+The [approval request](approval.md) carries a description of the machine and the SSH host key generated at boot, so the controller can verify the machine it connects to.
+
+## Security
+
+Firewall (`nftables`): everything is blocked except what is listed.
+
+| Direction | Before approval | After approval |
+|---|---|---|
+| Inbound | replies to established connections, required DHCP and ICMP | adds SSH from the controller only |
+| Outbound | DHCP, DNS, NTP, HTTP and HTTPS (receiver, Debian mirrors) | same |
+
+- A single `seed` account with passwordless `sudo`, reachable only with the controller's key.
+- No passwords, no root login; the default live account is disabled.
+- The console offers no shell: only the approval prompt.
+- No other listening service.
+
+## Remaining risks
+
+- **A modified key handed back**: someone may point it at their own receiver, then capture the machine and the code typed into it. Never use a key that left your hands; create a new one.
+- **Someone in the room** may see the code being typed.
+- **Hardware details are declared by the machine** (serial numbers, MAC addresses) and can be faked. They are informational.
+
+## After approval
+
+The seed's job ends when SSH is open. Recommended enrolment, handled by the user's tool: connect with the controller's key, install a key dedicated to this machine, check that the new connection works, and only then remove the first key. A rebooted seed starts over.
+
+Installing to disk is never triggered by the approval alone.
+
+## Outside the seed
+
+Handled on installed systems, not by the seed: a rescue access for when the controller is unavailable. Offer two options, SSH key with TOTP, or a FIDO2 hardware key.
+
+## To validate with a prototype
+
+- Running scripts from the key through `live-config` hooks.
+- Loading the firewall before the network comes up.
+- Replacing the console login with the approval prompt.
+- Booting the modified ISO in both BIOS and UEFI.
+
+## Open questions
+
+- Load the system into memory (`toram`) by default, so the key can be removed and reused right away.
+- Download packages while waiting for the code, to save time.

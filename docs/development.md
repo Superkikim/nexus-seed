@@ -8,7 +8,7 @@
 
 ## Releasing a version
 
-1. Check that `manifest.json` holds the version being released.
+1. Check that `VERSION` in the `nexus-seed` script holds the version being released.
 2. Merge `dev-<version>` into `main`.
 3. Tag `main` with the version number.
 4. Delete the development branch.
