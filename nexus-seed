@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+#
+# nexus-seed: create a USB seed that boots a bare-metal machine into a
+# hardened Debian live system, approved on site with an authenticator code.
+#
+# Author:      Akim Sissaoui
+# Repository:  https://github.com/Superkikim/nexus-seed
+# License:     MIT, see LICENSE
+#
+# Usage:       ./nexus-seed --help
+# Design:      docs/design.md
+#
+# Written for Bash 3.2, the default on macOS: no associative arrays,
+# no `mapfile`, no `${var,,}`.
+
+set -Eeuo pipefail
+
+# Version of nexus-seed: update it for each release (docs/development.md).
+readonly VERSION="0.1.0"
+readonly REPOSITORY="https://github.com/Superkikim/nexus-seed"
+
+SCRIPT_NAME="${0##*/}"
+readonly SCRIPT_NAME
+
+# Commands needed to create a seed, as found in PATH.
+readonly DEPENDENCIES="curl xorriso qrencode"
+
+# --------------------------------------------------------------------------
+# Output and errors
+# --------------------------------------------------------------------------
+
+# Print a message on standard output.
+info() {
+    printf '%s\n' "$*"
+}
+
+# Print an error message and exit with status 1.
+die() {
+    printf '%s: error: %s\n' "$SCRIPT_NAME" "$*" >&2
+    exit 1
+}
+
+# Print a usage error and exit with status 2.
+usage_error() {
+    printf '%s: %s\n' "$SCRIPT_NAME" "$*" >&2
+    printf "Run '%s --help' for usage.\n" "$SCRIPT_NAME" >&2
+    exit 2
+}
+
+# Report a command that failed unexpectedly, with its line number.
+on_error() {
+    printf '%s: unexpected error (exit status %s) at line %s: %s\n' \
+        "$SCRIPT_NAME" "$1" "$2" "$3" >&2
+}
+trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
+
+# --------------------------------------------------------------------------
+# Help and version
+# --------------------------------------------------------------------------
+
+usage() {
+    cat <<EOF
+Usage: $SCRIPT_NAME <command> [options]
+
+Create a USB seed that boots a bare-metal machine into a hardened
+Debian live system, approved on site with an authenticator code.
+
+Commands:
+  create         Create a seed USB key (in progress: checks dependencies only)
+
+Options:
+  -h, --help     Show this help
+  -V, --version  Show the version
+
+Run '$SCRIPT_NAME <command> --help' for help on a command.
+
+Documentation and issues: $REPOSITORY
+EOF
+}
+
+usage_create() {
+    cat <<EOF
+Usage: $SCRIPT_NAME create [options]
+
+Create a seed USB key.
+
+Currently implemented: checking the dependencies ($DEPENDENCIES).
+Missing ones can be installed after a single confirmation, with the
+system's package manager (brew, apt-get, dnf, pacman or zypper).
+
+Options:
+  -h, --help     Show this help
+EOF
+}
+
+# Print the version.
+version() {
+    printf '%s %s\n' "$SCRIPT_NAME" "$VERSION"
+}
+
+# --------------------------------------------------------------------------
+# Dependencies
+# --------------------------------------------------------------------------
+
+# Print the missing dependencies, separated by spaces (empty if none).
+missing_dependencies() {
+    local dependency
+    local missing=""
+    for dependency in $DEPENDENCIES; do
+        if ! command -v "$dependency" >/dev/null 2>&1; then
+            missing="$missing $dependency"
+        fi
+    done
+    printf '%s\n' "${missing# }"
+}
+
+# Print the first supported package manager found, or nothing if none.
+# Never fails: the ERR trap would otherwise fire inside $(...).
+detect_package_manager() {
+    local candidates=""
+    local manager
+    case "$(uname -s)" in
+        Darwin) candidates="brew" ;;
+        Linux)  candidates="apt-get dnf pacman zypper" ;;
+    esac
+    for manager in $candidates; do
+        if command -v "$manager" >/dev/null 2>&1; then
+            printf '%s\n' "$manager"
+            return 0
+        fi
+    done
+}
+
+# Print the package providing a dependency for a package manager.
+# Arguments: manager, dependency.
+package_name() {
+    case "$1:$2" in
+        pacman:xorriso) printf 'libisoburn\n' ;;  # Arch ships xorriso in libisoburn
+        *)              printf '%s\n' "$2" ;;
+    esac
+}
+
+# Print the packages providing a list of dependencies.
+# Arguments: manager, dependencies separated by spaces.
+package_names() {
+    local dependency
+    local packages=""
+    for dependency in $2; do
+        packages="$packages $(package_name "$1" "$dependency")"
+    done
+    printf '%s\n' "${packages# }"
+}
+
+# Run a command as root: directly when already root, through sudo otherwise.
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
+# Install packages without any prompt from the package manager.
+# Arguments: manager, packages.
+install_packages() {
+    local manager="$1"
+    shift
+    case "$manager" in
+        brew)
+            brew install "$@"
+            ;;
+        apt-get)
+            as_root apt-get update -q &&
+                as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$@"
+            ;;
+        dnf)
+            as_root dnf install -y "$@"
+            ;;
+        pacman)
+            as_root pacman -S --needed --noconfirm "$@"
+            ;;
+        zypper)
+            as_root zypper --non-interactive install "$@"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# Exit with an error explaining how to install the dependencies manually.
+# Arguments: reason, missing dependencies, package manager (may be empty).
+fail_dependencies() {
+    local reason="$1"
+    local missing="$2"
+    local manager="$3"
+    printf '%s: error: %s.\n' "$SCRIPT_NAME" "$reason" >&2
+    printf 'Missing: %s\n' "$missing" >&2
+    if [ -n "$manager" ]; then
+        printf 'Install them yourself, for example:\n  %s install %s\n' \
+            "$manager" "$(package_names "$manager" "$missing")" >&2
+    else
+        printf 'Install them with your package manager.\n' >&2
+        printf 'On Arch-based systems, xorriso is provided by libisoburn.\n' >&2
+    fi
+    printf "Then run '%s' again.\n" "$SCRIPT_NAME" >&2
+    exit 1
+}
+
+# Make sure every dependency is installed, offering to install missing ones
+# after a single confirmation. Exits on refusal or failure.
+ensure_dependencies() {
+    local missing manager packages answer
+    local sudo_note=""
+
+    missing="$(missing_dependencies)"
+    if [ -z "$missing" ]; then
+        return 0
+    fi
+
+    manager="$(detect_package_manager)"
+    if [ -z "$manager" ]; then
+        fail_dependencies "no supported package manager found" "$missing" ""
+    fi
+    if [ "$manager" = "brew" ] && [ "$(id -u)" -eq 0 ]; then
+        fail_dependencies "Homebrew cannot be run as root" "$missing" "$manager"
+    fi
+    if [ "$manager" != "brew" ] && [ "$(id -u)" -ne 0 ]; then
+        if ! command -v sudo >/dev/null 2>&1; then
+            fail_dependencies "sudo is not available" "$missing" "$manager"
+        fi
+        sudo_note=" (requires sudo)"
+    fi
+    if [ ! -t 0 ]; then
+        fail_dependencies "cannot ask for confirmation: not an interactive terminal" \
+            "$missing" "$manager"
+    fi
+
+    packages="$(package_names "$manager" "$missing")"
+    printf 'Missing: %s. Install them with %s%s? [y/N] ' "$missing" "$manager" "$sudo_note"
+    read -r answer || answer=""
+    case "$answer" in
+        y | Y | yes | Yes | YES) ;;
+        *) fail_dependencies "installation declined" "$missing" "$manager" ;;
+    esac
+
+    # Word splitting of $packages is intended: one argument per package.
+    # shellcheck disable=SC2086
+    if ! install_packages "$manager" $packages; then
+        fail_dependencies "installation failed" "$missing" "$manager"
+    fi
+
+    missing="$(missing_dependencies)"
+    if [ -n "$missing" ]; then
+        fail_dependencies "still missing after installation" "$missing" "$manager"
+    fi
+    info "Dependencies installed."
+}
+
+# --------------------------------------------------------------------------
+# Commands
+# --------------------------------------------------------------------------
+
+cmd_create() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -h | --help)
+                usage_create
+                return 0
+                ;;
+            *)
+                usage_error "create: unknown option '$1'"
+                ;;
+        esac
+    done
+
+    ensure_dependencies
+    info "All dependencies are installed: $DEPENDENCIES."
+    info "The next steps of 'create' are not implemented yet."
+}
+
+main() {
+    case "${1:-}" in
+        create)
+            shift
+            cmd_create "$@"
+            ;;
+        -h | --help | help)
+            usage
+            ;;
+        -V | --version)
+            version
+            ;;
+        "")
+            usage >&2
+            exit 2
+            ;;
+        *)
+            usage_error "unknown command '$1'"
+            ;;
+    esac
+}
+
+main "$@"
