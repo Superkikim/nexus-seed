@@ -44,12 +44,16 @@ Later, open Debian from the Start menu, or type `wsl` in PowerShell.
 
 Clone into your Debian home folder (`~`), not into a Windows folder such as `/mnt/c/...`: scripts may not run correctly there.
 
-If step 1 fails with an error about virtualization, which can happen in a virtual machine, use WSL 1 instead:
+If WSL reports that virtualization is not enabled, which happens in most virtual machines, use WSL 1 instead. In PowerShell as administrator:
 
 ```powershell
 wsl --set-default-version 1
-wsl --install -d Debian
+wsl -l -v                       # lists the installed distributions
+wsl --set-version Debian 1      # if Debian is listed with version 2
+wsl --install -d Debian         # if Debian is not listed
 ```
+
+Then continue from step 3.
 
 Writing the USB key from WSL is not supported yet.
 
