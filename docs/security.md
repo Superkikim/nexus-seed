@@ -67,7 +67,7 @@ Beyond what `nexus-seed` does, in order of importance:
 
    Check that the model boots on your machines before buying several.
 2. **Keep the code out of sight.** Shield the keyboard when typing, and check on the receiver that every approval matches a machine you approved.
-3. **Protect the receiver and controller.** They hold the TOTP secrets and the controller's SSH key: encrypt their disks, restrict access, keep them updated.
+3. **Protect the [receiver and controller](design.md#terms).** They hold the TOTP secrets and the controller's SSH key: encrypt their disks, restrict access, keep them updated.
 4. **Revoke a lost key at once**, by removing its secret from the receiver.
 5. **Secure Boot with your own keys.** Each machine refuses to boot anything you have not signed, which also stops modified keys. It requires enrolling your keys in the firmware of each machine, and is not supported by `nexus-seed`.
 
