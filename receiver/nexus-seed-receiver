@@ -97,6 +97,16 @@ def log(message):
     print("%s  %s" % (datetime.now().strftime("%H:%M:%S"), message), flush=True)
 
 
+def describe(request):
+    """' (manufacturer, model, serial)' from a request, or '' if it has none."""
+    machine = request.get("machine")
+    if not isinstance(machine, dict):
+        return ""
+    details = ", ".join(str(machine[k]) for k in ("manufacturer", "model", "system_serial")
+                        if machine.get(k))
+    return " (%s)" % details if details else ""
+
+
 class Handler(BaseHTTPRequestHandler):
     data_dir = None
     failures = {}    # key name -> (failures in a row, time of the last one)
@@ -118,14 +128,16 @@ class Handler(BaseHTTPRequestHandler):
         client = self.client_address[0]
         try:
             length = int(self.headers.get("Content-Length", ""))
-            if self.path != "/api/v1/approve" or not 0 < length <= MAX_BODY:
+            if self.path not in ("/api/v1/boot", "/api/v1/approve") or not 0 < length <= MAX_BODY:
                 raise ValueError
             request = json.loads(self.rfile.read(length))
             name = request["seed_id"]
-            code = request["code"]
-            if not (isinstance(name, str) and NAME_PATTERN.fullmatch(name)
-                    and isinstance(code, str) and CODE_PATTERN.fullmatch(code)):
+            if not (isinstance(name, str) and NAME_PATTERN.fullmatch(name)):
                 raise ValueError
+            if self.path == "/api/v1/approve":
+                code = request["code"]
+                if not (isinstance(code, str) and CODE_PATTERN.fullmatch(code)):
+                    raise ValueError
         except (ValueError, KeyError, TypeError):
             return self.reply(400)
 
@@ -137,8 +149,14 @@ class Handler(BaseHTTPRequestHandler):
         if key["port"] != self.server.server_address[1]:
             log("REJECTED  key %s, from %s: not its port" % (name, client))
             return self.reply(403)
-        secret = key["secret"]
 
+        if self.path == "/api/v1/boot":
+            log("BOOTED    key %s, machine %s%s: waiting for the code"
+                % (name, client, describe(request)))
+            return self.reply(200, {"received": True})
+        return self.approve(request, name, code, key["secret"], client)
+
+    def approve(self, request, name, code, secret, client):
         with self.lock:
             count, last = self.failures.get(name, (0, 0.0))
             if count >= MAX_FAILURES and time.time() - last < DELAY:
@@ -157,10 +175,7 @@ class Handler(BaseHTTPRequestHandler):
         request["address"] = client
         request["approved"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         (machines / ("%s-%s.json" % (name, stamp))).write_text(json.dumps(request, indent=2) + "\n")
-        machine = request.get("machine", {}) if isinstance(request.get("machine"), dict) else {}
-        details = ", ".join(str(machine[k]) for k in ("manufacturer", "model", "system_serial")
-                            if machine.get(k))
-        log("APPROVED  key %s, machine %s%s" % (name, client, " (%s)" % details if details else ""))
+        log("APPROVED  key %s, machine %s%s" % (name, client, describe(request)))
         return self.reply(200, {"approved": True})
 
 
