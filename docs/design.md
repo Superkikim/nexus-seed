@@ -31,7 +31,7 @@ Apart from `sudo`, nothing is added for the user's tool: it installs what it nee
 ## Creating a key
 
 ```sh
-./nexus-seed create --receiver 192.168.1.10
+./nexus-seed create --receiver 192.0.2.10
 ```
 
 1. Download the Alpine Linux ISO and verify its signature. It is kept in `local_resources/cache/` for the next keys.
@@ -106,7 +106,7 @@ Handled on installed systems, not by the seed: a rescue access for when the cont
 - Loading the firewall before the network comes up.
 - Replacing the console login with the approval prompt.
 - Checking the receiver's certificate with the `wget` included in the image.
-- Network card support on real hardware: drivers and firmware. Test a card that needs firmware (Realtek RTL8125: `r8169` driver, `rtl_nic` firmware) and one that does not (Intel I211). A Realtek card may work without its firmware, so check the kernel messages (`dmesg`) for a firmware loading error, not only that the network comes up.
+- Network card support on real hardware: drivers and firmware. Test cards that need firmware and cards that do not. Some drivers work without their firmware, so check the kernel messages (`dmesg`) for a firmware loading error, not only that the network comes up.
 - Booting the modified ISO in both BIOS and UEFI.
 
 ## Open questions

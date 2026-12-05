@@ -12,7 +12,7 @@
 `create` currently builds a prototype ISO in `local_resources/seeds/<name>.iso`, to write to a USB key yourself (with balenaEtcher, for example). It boots to the approval prompt, accepts any 6-digit code, and does not open SSH yet. The planned form is:
 
 ```sh
-./nexus-seed create --receiver 192.168.1.10
+./nexus-seed create --receiver 192.0.2.10
 ```
 
 Also planned, to check a key before reusing it (see [security](security.md#checking-a-key)):

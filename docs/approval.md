@@ -24,7 +24,7 @@ When the operator types the code, the seed sends this request to the receiver. I
     "cpu": { "model": "...", "cores": 16 },
     "memory_bytes": 68719476736,
     "interfaces": [
-      { "name": "enp1s0", "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.50" }
+      { "name": "enp1s0", "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.0.2.50" }
     ],
     "disks": [
       { "id": "/dev/disk/by-id/...", "size_bytes": 2000398934016 }
@@ -39,7 +39,7 @@ Hardware details are declared by the machine and can be faked: use them for info
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | approved | `{"controller": "192.168.1.10", "ssh_authorized_key": "ssh-ed25519 AAAA..."}` |
+| `200` | approved | `{"controller": "192.0.2.10", "ssh_authorized_key": "ssh-ed25519 AAAA..."}` |
 | `403` | wrong code, or unknown or revoked key | none |
 | `429` | too many failures, try again later | none |
 
