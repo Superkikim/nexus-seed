@@ -983,62 +983,93 @@ wait_for_manual_write() {
     done
 }
 
+# Show a percentage on the current line: label, done, total.
+progress() {
+    printf '\r  %-9s %3d%%' "$1" $(($2 * 100 / $3)) >&2
+}
+
 # Write the ISO to a device, read it back and compare: a failed write is
 # reported at once. Then offer to eject it. Arguments: ISO, device.
 write_device() {
     local iso="$1" device="$2"
-    local choice raw size bs expected actual
-    local progress="status=progress"
+    local choice raw size blocks bs total step i n expected actual
+    local block=4194304 write_options="" read_options=""
 
     # On macOS, the raw device (rdisk) is much faster and bypasses the cache.
     raw="$device"
     if [ "$(uname -s)" = "Darwin" ]; then
         raw="${device/\/dev\/disk//dev/rdisk}"
-    fi
-    if ! dd if=/dev/null of=/dev/null status=progress >/dev/null 2>&1; then
-        progress=""
-    fi
-
-    info "Writing the seed to $device (requires sudo)..."
-    if [ "$(uname -s)" = "Darwin" ]; then
-        info "macOS may then say the key is not readable: choose Ignore, not Eject."
-    fi
-    unmount_disk "$device"
-    # $progress may be empty: word splitting is intended.
-    # shellcheck disable=SC2086
-    if [ "$(uname -s)" = "Darwin" ]; then
-        as_root dd if="$iso" of="$raw" bs=4m $progress || die "the write to $device failed."
     else
-        as_root dd if="$iso" of="$raw" bs=4M $progress conv=fsync || die "the write to $device failed."
+        write_options="conv=fsync"
+        read_options="iflag=direct"
     fi
+    size="$(file_size "$iso")"
+
+    info ""
+    info "Writing the seed to $device."
+    if [ "$(id -u)" -ne 0 ]; then
+        sudo -v || die "sudo is needed to write the key."
+    fi
+    if [ "$(uname -s)" = "Darwin" ]; then
+        info ""
+        info "  IMPORTANT: at the end of the write, macOS says the key is not readable."
+        info "             Click Ignore, not Eject."
+    fi
+    info ""
+    unmount_disk "$device"
+
+    # The ISO is fed in 4 MiB blocks to a single dd, which keeps the key open
+    # until the end, and reassembles full blocks (obs) from the pipe.
+    blocks=$(((size + block - 1) / block))
+    # $write_options may be empty: word splitting is intended.
+    # shellcheck disable=SC2086
+    if ! {
+        i=0
+        while [ "$i" -lt "$blocks" ]; do
+            dd if="$iso" bs="$block" skip="$i" count=1 2>/dev/null || exit 1
+            i=$((i + 1))
+            progress "Writing" "$i" "$blocks"
+        done
+    } | as_root dd of="$raw" ibs=65536 obs="$block" $write_options 2>/dev/null; then
+        printf '\n' >&2
+        die "the write to $device failed."
+    fi
+    printf '\n' >&2
     sync
 
     # Read back exactly the size of the ISO, in the largest blocks that divide
-    # it (up to 4 MiB), bypassing the cache.
-    info "Checking what was written..."
-    size="$(file_size "$iso")"
+    # it (up to 4 MiB), bypassing the cache, 4 MiB at a time.
     bs=512
-    while [ $((size % (bs * 2))) -eq 0 ] && [ "$bs" -lt 4194304 ]; do
+    while [ $((size % (bs * 2))) -eq 0 ] && [ "$bs" -lt "$block" ]; do
         bs=$((bs * 2))
     done
+    total=$((size / bs))
+    step=$((block / bs))
     expected="$(sha256_stdin <"$iso")"
     unmount_disk "$device"
-    if [ "$(uname -s)" = "Darwin" ]; then
-        if ! as_root dd if="$raw" bs="$bs" count=$((size / bs)) 2>/dev/null |
-            sha256_stdin >"$WORK_DIR/written.sha256"; then
-            die "cannot read the key back. Write it again."
-        fi
-    else
-        if ! as_root dd if="$raw" bs="$bs" count=$((size / bs)) iflag=direct 2>/dev/null |
-            sha256_stdin >"$WORK_DIR/written.sha256"; then
-            die "cannot read the key back. Write it again."
-        fi
+    # shellcheck disable=SC2086
+    if ! {
+        i=0
+        while [ "$i" -lt "$total" ]; do
+            n="$step"
+            if [ $((i + n)) -gt "$total" ]; then
+                n=$((total - i))
+            fi
+            as_root dd if="$raw" bs="$bs" skip="$i" count="$n" $read_options 2>/dev/null || exit 1
+            i=$((i + n))
+            progress "Checking" "$i" "$total"
+        done
+    } | sha256_stdin >"$WORK_DIR/written.sha256"; then
+        printf '\n' >&2
+        die "cannot read the key back. Write it again."
     fi
+    printf '\n' >&2
     actual="$(cat "$WORK_DIR/written.sha256")"
     if [ "$actual" != "$expected" ]; then
         die "the key does not match the ISO: the write failed. Try again, or use another key."
     fi
 
+    info ""
     printf 'The key is ready. Eject it? [Y/n] '
     read -r choice || choice=""
     case "$choice" in
