@@ -909,6 +909,9 @@ write_key() {
     fi
 
     info "Writing the seed to $device (requires sudo)..."
+    if [ "$(uname -s)" = "Darwin" ]; then
+        info "macOS may then say the key is not readable: choose Ignore, not Eject."
+    fi
     unmount_disk "$device"
     # $progress may be empty: word splitting is intended.
     # shellcheck disable=SC2086
@@ -945,11 +948,24 @@ write_key() {
         die "the key does not match the ISO: the write failed. Try again, or use another key."
     fi
 
-    if [ "$(uname -s)" = "Darwin" ]; then
-        diskutil eject "$device" >/dev/null 2>&1 || true
-    fi
     KEY_WRITTEN="yes"
-    info "Key written and checked. You can remove it."
+    printf 'The key is ready. Eject it? [Y/n] '
+    read -r choice || choice=""
+    case "$choice" in
+        n | N | no | No | NO)
+            return 0
+            ;;
+    esac
+    if [ "$(uname -s)" = "Darwin" ]; then
+        if ! diskutil eject "$device" >/dev/null 2>&1; then
+            info "Cannot eject $device: eject it from the Finder before unplugging it."
+            return 0
+        fi
+    else
+        unmount_disk "$device"
+        sync
+    fi
+    info "You can now unplug the key safely."
 }
 
 # --------------------------------------------------------------------------
