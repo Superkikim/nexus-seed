@@ -90,8 +90,9 @@ SEED_NAME=""
 # Repositories of packages added to the ISO, set by fetch_packages.
 PACKAGES_DIR=""
 
-# "yes" once the seed is written to a USB key and checked, set by write_key.
-KEY_WRITTEN=""
+# ISO left for the user to write to a key, removed on exit; set by
+# wait_for_manual_write.
+MANUAL_ISO=""
 
 # IPv4 address at which seeds reach the receiver, set by set_receiver_address.
 RECEIVER_ADDRESS=""
@@ -133,6 +134,9 @@ trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 cleanup() {
     if [ -n "$WORK_DIR" ]; then
         rm -rf "$WORK_DIR"
+    fi
+    if [ -n "$MANUAL_ISO" ]; then
+        rm -f "$MANUAL_ISO"
     fi
 }
 trap cleanup EXIT
@@ -179,10 +183,9 @@ checks the codes typed on the machines booted with the key.
   4. Download the packages added to the seed, with their dependencies.
   5. Build the seed's ISO, with the receiver's address and certificate.
   6. Write it to a USB key you choose and confirm, then read it back to
-     check it. Internal disks are never offered. If the ISO is not written
-     (skipped, or in WSL, which does not see USB keys), it is kept in
-     local_resources/seeds/<name>.iso, to write with a tool such as
-     balenaEtcher.
+     check it. Internal disks are never offered. You can instead write the
+     ISO yourself, with a tool such as balenaEtcher (always in WSL, which
+     does not see USB keys): it waits until you say the key is written.
   7. Create the key's TOTP secret and show it as a QR code, to scan with
      an authenticator app.
   8. Start the receiver, until Ctrl-C.
@@ -878,67 +881,114 @@ unmount_disk() {
     esac
 }
 
-# Write the ISO to a USB key chosen and confirmed by the user, then read it
-# back and compare: a failed write is reported at once. Skipped in WSL, which
-# does not see USB keys. Arguments: ISO.
+# Write the ISO to a USB key: one found and chosen by the user, or written by
+# the user with another tool. Never returns without a written key: the user
+# can only quit. Arguments: ISO.
 write_key() {
     local iso="$1"
-    local keys count choice line device description raw size bs expected actual
-    local progress="status=progress"
+    local keys count choice line device description
 
     if in_wsl; then
-        local windows_path
-        windows_path="$(wslpath -w "$iso" 2>/dev/null || true)"
-        info "WSL cannot write USB keys: write the ISO with a Windows tool such as"
-        info "balenaEtcher or Rufus (DD mode).${windows_path:+ From Windows: $windows_path}"
-        return 0
-    fi
-    if [ ! -t 0 ]; then
-        info "Not an interactive terminal: the ISO is not written to a USB key."
+        info ""
+        info "WSL cannot see USB keys: write the ISO from Windows."
+        wait_for_manual_write "$iso"
         return 0
     fi
 
-    keys="$(list_usb_keys)"
-    if [ -z "$keys" ]; then
-        info "No USB key found. Plug one in and run the command again, or write the"
-        info "ISO yourself, with balenaEtcher for example."
-        return 0
-    fi
+    while :; do
+        keys="$(list_usb_keys)"
+        info ""
+        if [ -z "$keys" ]; then
+            info "No USB key found."
+            info "  r) Look again, after plugging a key in"
+            info "  m) Write the ISO to a key myself"
+            info "  q) Quit"
+            printf 'Choice? [r/m/q] '
+        else
+            info "USB keys:"
+            count=0
+            while read -r line; do
+                count=$((count + 1))
+                info "  $count) $line"
+            done <<<"$keys"
+            info "  r) Look again"
+            info "  m) Write the ISO to a key myself"
+            info "  q) Quit"
+            printf 'Write the seed to which key? [1-%s/r/m/q] ' "$count"
+        fi
+        read -r choice || choice="q"
+        case "$choice" in
+            "" | r | R)
+                continue
+                ;;
+            m | M)
+                wait_for_manual_write "$iso"
+                return 0
+                ;;
+            q | Q)
+                die "cancelled: no key was written."
+                ;;
+            *[!0-9]*)
+                info "Invalid choice: $choice"
+                continue
+                ;;
+        esac
+        if [ -z "$keys" ] || [ "$choice" -lt 1 ] || [ "$choice" -gt "$count" ]; then
+            info "Invalid choice: $choice"
+            continue
+        fi
+        line="$(sed -n "${choice}p" <<<"$keys")"
+        device="${line%% *}"
+        description="${line#* }"
 
-    info ""
-    info "USB keys:"
-    count=0
-    while read -r line; do
-        count=$((count + 1))
-        info "  $count) $line"
-    done <<<"$keys"
-    printf 'Write the seed to which key? [1-%s, Enter to skip] ' "$count"
-    read -r choice || choice=""
-    case "$choice" in
-        "")
-            info "The ISO is not written to a USB key."
-            return 0
-            ;;
-        *[!0-9]*)
-            die "invalid choice: $choice"
-            ;;
-    esac
-    if [ "$choice" -lt 1 ] || [ "$choice" -gt "$count" ]; then
-        die "invalid choice: $choice"
-    fi
-    line="$(sed -n "${choice}p" <<<"$keys")"
-    device="${line%% *}"
-    description="${line#* }"
+        printf 'All data on %s (%s) will be erased. Continue? [y/N] ' "$device" "$description"
+        read -r choice || choice=""
+        case "$choice" in
+            y | Y | yes | Yes | YES)
+                write_device "$iso" "$device"
+                return 0
+                ;;
+        esac
+    done
+}
 
-    printf 'All data on %s (%s) will be erased. Continue? [y/N] ' "$device" "$description"
-    read -r choice || choice=""
-    case "$choice" in
-        y | Y | yes | Yes | YES) ;;
-        *)
-            info "The ISO is not written to a USB key."
-            return 0
-            ;;
-    esac
+# Leave the ISO where the user can write it with another tool, and wait until
+# they say the key is written. Arguments: ISO.
+wait_for_manual_write() {
+    local windows_path choice
+
+    mkdir -p "$SEEDS_DIR"
+    MANUAL_ISO="$SEEDS_DIR/$(basename "$1")"
+    mv "$1" "$MANUAL_ISO"
+    info "Write this ISO to a USB key, with balenaEtcher for example, or Rufus in DD mode:"
+    info "  $MANUAL_ISO"
+    if in_wsl; then
+        windows_path="$(wslpath -w "$MANUAL_ISO" 2>/dev/null || true)"
+        if [ -n "$windows_path" ]; then
+            info "  From Windows: $windows_path"
+        fi
+    fi
+    info "It is deleted once you continue or quit."
+    while :; do
+        printf 'Is the key written? [y = continue, q = quit] '
+        read -r choice || choice="q"
+        case "$choice" in
+            y | Y | yes | Yes | YES)
+                return 0
+                ;;
+            q | Q)
+                die "cancelled: the key is not registered."
+                ;;
+        esac
+    done
+}
+
+# Write the ISO to a device, read it back and compare: a failed write is
+# reported at once. Then offer to eject it. Arguments: ISO, device.
+write_device() {
+    local iso="$1" device="$2"
+    local choice raw size bs expected actual
+    local progress="status=progress"
 
     # On macOS, the raw device (rdisk) is much faster and bypasses the cache.
     raw="$device"
@@ -989,7 +1039,6 @@ write_key() {
         die "the key does not match the ISO: the write failed. Try again, or use another key."
     fi
 
-    KEY_WRITTEN="yes"
     printf 'The key is ready. Eject it? [Y/n] '
     read -r choice || choice=""
     case "$choice" in
@@ -1121,6 +1170,10 @@ cmd_create() {
         shift
     done
 
+    if [ ! -t 0 ]; then
+        die "create needs an interactive terminal, to write the key."
+    fi
+
     ensure_dependencies
     info "All dependencies are installed: $DEPENDENCIES."
 
@@ -1145,24 +1198,13 @@ cmd_create() {
 
     write_key "$WORK_DIR/$SEED_NAME.iso"
 
-    # An ISO not written to a key is kept, to be written later.
-    if [ "$KEY_WRITTEN" != "yes" ]; then
-        mkdir -p "$SEEDS_DIR"
-        mv "$WORK_DIR/$SEED_NAME.iso" "$SEEDS_DIR/$SEED_NAME.iso"
-        info "ISO kept: $SEEDS_DIR/$SEED_NAME.iso"
-    fi
-
     register_key
 
     info ""
     info "Key name: $SEED_NAME. Write it on the key."
     info "Prototype: SSH is not opened after approval yet."
 
-    if [ -t 0 ]; then
-        run_receiver
-    else
-        info "Start the receiver with: $SCRIPT_NAME receiver"
-    fi
+    run_receiver
 }
 
 cmd_receiver() {
