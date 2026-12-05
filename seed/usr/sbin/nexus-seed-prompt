@@ -3,14 +3,15 @@
 # Approval prompt of the seed, run by init on the console in place of a login.
 # It never gives a shell: when it exits, init starts it again.
 #
-# The code is sent to the receiver, whose certificate is on the key. SSH is
-# not opened yet.
+# Once the network is up, the seed tells the receiver it has booted, then
+# sends the code typed by the operator. The receiver's certificate is on the
+# key. SSH is not opened yet.
 
 . /etc/nexus-seed/seed.conf
 
-RECEIVER_URL="https://$RECEIVER_ADDRESS:$RECEIVER_PORT/api/v1/approve"
-REQUEST=/tmp/approval-request.json
-LOG=/tmp/approval.log
+RECEIVER_URL="https://$RECEIVER_ADDRESS:$RECEIVER_PORT/api/v1"
+REQUEST=/tmp/receiver-request.json
+LOG=/tmp/receiver.log
 
 # Ctrl-C, Ctrl-\ and Ctrl-Z must not interrupt the prompt.
 trap '' INT QUIT TSTP
@@ -59,17 +60,33 @@ machine_json() {
 	printf ']}'
 }
 
-# Send the code and the machine's description to the receiver, checking its
-# certificate. Returns 0 if approved, 1 if the code is wrong, 2 if the
-# receiver imposes a delay, 3 if it cannot be reached.
-approve() {
-	printf '{"schema": 1, "seed_version": "%s", "seed_id": "%s", "code": "%s", "machine": %s}\n' \
-		"$SEED_VERSION" "$SEED_NAME" "$1" "$(machine_json)" >"$REQUEST"
+# Send a request to the receiver, checking its certificate: post PATH, with
+# the extra JSON fields in $2 (may be empty). Returns wget's status: 0 if
+# accepted, 8 if refused, anything else if the receiver cannot be reached.
+post() {
+	printf '{"schema": 1, "seed_version": "%s", "seed_id": "%s", %s"machine": %s}\n' \
+		"$SEED_VERSION" "$SEED_NAME" "$2" "$(machine_json)" >"$REQUEST"
 	wget -S -o "$LOG" -O /dev/null -T 10 -t 1 \
 		--ca-certificate=/etc/nexus-seed/receiver.pem \
 		--header='Content-Type: application/json' \
 		--post-file="$REQUEST" \
-		"$RECEIVER_URL"
+		"$RECEIVER_URL/$1"
+}
+
+# Tell the receiver that this machine has booted. Sets RECEIVER_STATE.
+announce() {
+	post boot ""
+	case $? in
+		0) RECEIVER_STATE="reached" ;;
+		8) RECEIVER_STATE="refused this key (unknown or revoked)" ;;
+		*) RECEIVER_STATE="not reachable at $RECEIVER_ADDRESS:$RECEIVER_PORT" ;;
+	esac
+}
+
+# Send the code. Returns 0 if approved, 1 if the code is wrong, 2 if the
+# receiver imposes a delay, 3 if it cannot be reached.
+approve() {
+	post approve "\"code\": \"$1\", "
 	case $? in
 		0) return 0 ;;
 		8)
@@ -106,9 +123,16 @@ done
 # checked against it. Best effort, in the background.
 ntpd -n -q -p pool.ntp.org >/dev/null 2>&1 &
 
+RECEIVER_STATE=""
 while :; do
+	if [ "$RECEIVER_STATE" != "reached" ]; then
+		header
+		printf 'Contacting the receiver...\n'
+		announce
+	fi
 	header
 	printf 'Network:\n%s\n\n' "$(addresses)"
+	printf 'Receiver: %s\n\n' "$RECEIVER_STATE"
 	printf 'Approval code: '
 	read -r code || code=""
 	case "$code" in
