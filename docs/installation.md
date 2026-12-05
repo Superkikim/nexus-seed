@@ -31,7 +31,7 @@ WSL does not see the USB keys plugged into Windows, so `nexus-seed` cannot write
 
 ## Dependencies
 
-`nexus-seed` needs Bash, `curl`, `gpg`, `xorriso` and `qrencode`. `gpg` is provided by the `gnupg` package (`gnupg2` with `dnf`, `gpg2` with `zypper`). On Arch-based systems, `xorriso` is provided by the `libisoburn` package.
+`nexus-seed` needs Bash, `curl`, `gpg`, `openssl`, `python3` (for the receiver, standard library only), `qrencode` and `xorriso`. `gpg` is provided by the `gnupg` package (`gnupg2` with `dnf`, `gpg2` with `zypper`). On Arch-based systems, `python3` is provided by the `python` package and `xorriso` by `libisoburn`.
 
 You do not have to install them beforehand. When one is missing, `nexus-seed create`:
 
@@ -56,8 +56,6 @@ The Alpine Linux base image, about 400 MB, and the seed's packages, about 7 MB, 
 
 - Console access to each machine: screen and keyboard, or a BMC virtual console. It is usually needed anyway to choose the USB key at boot.
 - An authenticator app supporting TOTP codes.
-- A network with DHCP, from which the receiver can be reached. Internet access, if your tool installs packages.
+- A network with DHCP, from which the computer that created the keys can be reached: it runs the receiver. Internet access, if your tool installs packages.
 
-## On the controller
-
-Python 3, for the receiver.
+The receiver must be reachable from the machines' network. In WSL 2, it is not by default: WSL 2 runs behind its own network address translation.

@@ -31,21 +31,29 @@ Apart from `sudo`, nothing is added for the user's tool: it installs what it nee
 ## Creating a key
 
 ```sh
-./nexus-seed create --receiver 192.0.2.10
+./nexus-seed create
 ```
 
 1. Download the Alpine Linux ISO and verify its signature. It is kept in `local_resources/cache/` for the next keys.
 2. Generate the key's unique name: 6 random characters, without the ones easily confused (`0`/`O`, `1`/`I`/`L`), for example `K7MQ2X`. The receiver refuses a name it already knows.
-3. Download the seed's packages and their dependencies, kept in `local_resources/cache/` too, and build the overlay, with a configuration holding the key's name and the receiver's address and certificate. Use `xorriso` to add both to the ISO, with the boot option that loads this overlay.
-4. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app. The entry is named after the key: `nexus-seed: K7MQ2X`.
-5. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused.
-6. Read the key back and compare it with what was written: a failed write is reported at once, not discovered at boot. The checksum is recorded, so the key can be checked later with `nexus-seed verify`: see [security](security.md#checking-a-key).
+3. Pick the key's receiver port at random, among the free dynamic ports (49152 to 65535).
+4. Download the seed's packages and their dependencies, kept in `local_resources/cache/` too, and build the overlay, with a configuration holding the key's name, and the receiver's address, port and certificate. Use `xorriso` to add both to the ISO, with the boot option that loads this overlay.
+5. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused. Read the key back and compare it with what was written: a failed write is reported at once, not discovered at boot. Planned: record the checksum, so the key can be checked later with `nexus-seed verify` (see [security](security.md#checking-a-key)).
+6. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app. The entry is named after the key: `nexus-seed: K7MQ2X`.
+7. Start the receiver.
 
-Requirements: Bash, `curl`, `gpg`, `xorriso`, `qrencode`.
+Requirements: Bash, `curl`, `gpg`, `openssl`, `python3`, `qrencode`, `xorriso`.
 
 Missing dependencies can be installed by the script after a single confirmation: see [installation](installation.md#dependencies).
 
-Each key has its own TOTP secret, so a key can be traced and revoked on its own. The secret is stored by the receiver and the authenticator only, never on the key. Keys are simplest to create on the receiver's machine; otherwise the secret must be copied to the receiver.
+Each key has its own TOTP secret, so a key can be traced and revoked on its own. The secret is stored by the receiver and the authenticator only, never on the key.
+
+## Receiver
+
+The receiver runs on the computer that creates the keys: `nexus-seed create` starts it, and `nexus-seed receiver` starts it again later. It is a Python program using the standard library only ([`receiver/nexus-receiver`](../receiver/nexus-receiver)). Its data stays in `local_resources/receiver/`: its HTTPS certificate, one file per key with its secret and port, and one file per approved machine.
+
+- Its certificate is created for the computer's address, which is written on each key. Keys only work while the computer keeps that address; when it changes, a new certificate is created and the previous keys stop working.
+- It listens on the port of every key, and accepts a key's requests on that port only.
 
 ## Boot sequence
 
@@ -65,8 +73,8 @@ The seed itself only needs to reach the receiver. Your tool will usually need In
 The receiver checks the code against the TOTP secret of the key that sent it.
 
 - A code only approves the request that carried it.
-- After 3 failures, the receiver imposes a delay.
-- The current code can approve several machines within its 30-second window, so an operator does not wait between servers.
+- After 3 failures in a row for a key, the receiver refuses its requests for 60 seconds.
+- The current code can approve several machines within its 30-second window, so an operator does not wait between servers. The previous and next codes are accepted too, for small clock differences.
 - The receiver's clock must be right; the seed's clock does not matter.
 
 The [approval request](approval.md) carries a description of the machine and the SSH host key generated at boot, so the controller can verify the machine it connects to.
@@ -78,7 +86,7 @@ Firewall (`nftables`): everything is blocked except what is listed.
 | Direction | Before approval | After approval |
 |---|---|---|
 | Inbound | replies to established connections, required DHCP and ICMP | adds SSH from the controller only |
-| Outbound | DHCP, DNS, NTP, HTTPS to the receiver | adds HTTP and HTTPS, for your tool to install packages |
+| Outbound | DHCP, DNS, NTP, and the receiver: its address and the key's port only | adds HTTP and HTTPS, for your tool to install packages |
 
 - A single `seed` account with passwordless `sudo`, reachable only with the controller's key.
 - No passwords and no root login, on the console or over SSH.
@@ -105,7 +113,7 @@ Handled on installed systems, not by the seed: a rescue access for when the cont
 - Loading the overlay from the key, found by its volume label, and installing the packages from the key.
 - Loading the firewall before the network comes up.
 - Replacing the console login with the approval prompt.
-- Checking the receiver's certificate with the `wget` included in the image.
+- Checking the receiver's certificate with `wget`, and the approval through the firewall.
 - Network card support on real hardware: drivers and firmware. Test cards that need firmware and cards that do not. Some drivers work without their firmware, so check the kernel messages (`dmesg`) for a firmware loading error, not only that the network comes up.
 - Booting the modified ISO in both BIOS and UEFI.
 

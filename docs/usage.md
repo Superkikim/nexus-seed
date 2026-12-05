@@ -3,45 +3,53 @@
 ## Commands
 
 ```sh
-./nexus-seed --help           # general help
-./nexus-seed --version        # version
-./nexus-seed create --help    # help on creating a key
-./nexus-seed create           # create a key
-```
-
-`create` currently builds a prototype seed and writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered. If the seed is not written (skipped, or in WSL), its ISO is kept in `local_resources/seeds/<name>.iso`, to write with a tool such as balenaEtcher.
-
-The prototype boots to the approval prompt, accepts any 6-digit code, and does not open SSH yet. The planned form is:
-
-```sh
-./nexus-seed create --receiver 192.0.2.10
-```
-
-Also planned, to check a key before reusing it (see [security](security.md#checking-a-key)):
-
-```sh
-./nexus-seed verify
+./nexus-seed --help             # general help
+./nexus-seed --version          # version
+./nexus-seed create             # create a key, then start the receiver
+./nexus-seed receiver           # start the receiver for the keys already created
+./nexus-seed <command> --help   # help on a command
 ```
 
 Exit status: `0` on success, `1` on error, `2` on a wrong command or option.
 
+### create
+
+```sh
+./nexus-seed create [--receiver ADDRESS]
+```
+
+1. Builds a seed for a new key, with the address of this computer, which runs the receiver. The address is detected; give it with `--receiver` if needed.
+2. Writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered. If the seed is not written (skipped, or in WSL), its ISO is kept in `local_resources/seeds/<name>.iso`, to write with a tool such as balenaEtcher.
+3. Shows the key's QR code: scan it with your authenticator app. The entry appears as `nexus-seed: <name>`.
+4. Starts the receiver, until Ctrl-C.
+
+Each key reaches the receiver on its own random port, and only works on that port.
+
+On macOS, the system may ask whether `python3` may accept incoming connections: allow it.
+
+### receiver
+
+```sh
+./nexus-seed receiver
+```
+
+Starts the receiver again, for all the keys created on this computer, until Ctrl-C. It prints each approval and refusal. Approved machines are saved in `local_resources/receiver/machines/`.
+
+The keys only work while this computer keeps the address they were created with.
+
+### Planned
+
+```sh
+./nexus-seed verify   # check a key before reusing it, see security
+```
+
 ## Operator workflow
 
-Planned for 0.1.0, for any number of machines.
+1. Run `./nexus-seed create`, write the key, scan its QR code. The receiver starts.
+2. Plug the network cable and the USB key into a machine, and power it on.
+3. Choose the USB key in the boot menu (often `F11` or `F12`).
+4. The screen shows the key's name and the machine's address, and asks for a code. Type the current code for that key from your authenticator app.
+5. The screen shows `APPROVED`, or why the code was refused, and asks again.
+6. Move the USB key to the next machine.
 
-**Before going on site**
-
-1. Start the receiver on the controller.
-2. Create one or more keys. For each key, scan the QR code shown by `nexus-seed create` with your authenticator app: the entry appears as `nexus-seed: <name>`. Write the key's name on it.
-
-**At each machine**
-
-1. Plug in the network cable and the USB key, and power on.
-2. Choose the USB key in the boot menu (often `F11` or `F12`).
-3. The screen shows the key's name and asks for a code. Type the current code for that key from your authenticator app.
-4. The screen shows `APPROVED` and the machine's address, or `REJECTED` and asks again.
-5. Once approved, the USB key can be moved to the next machine.
-
-**From the controller**
-
-The approved machines are listed by the receiver. Your tool connects to them over SSH and takes over. See the [design](design.md#after-approval) for the recommended first steps.
+Prototype: SSH is not opened after approval yet. Your tool will then connect to the approved machines and take over: see the [design](design.md#after-approval).
