@@ -161,7 +161,8 @@ Currently implemented:
      signature, and keep it in local_resources/cache/ for the next runs.
   3. Generate the key's unique name.
   4. Download the packages added to the seed, with their dependencies.
-  5. Build the seed's ISO into local_resources/seeds/<name>.iso.
+  5. Build the seed's ISO into local_resources/seeds/<name>.iso. In WSL,
+     which does not see USB keys, write it with a Windows tool.
 
 Prototype: any 6-digit code is accepted at boot, and SSH is not opened.
 
@@ -229,6 +230,12 @@ package_names() {
         packages="$packages $(package_name "$1" "$dependency")"
     done
     printf '%s\n' "${packages# }"
+}
+
+# Succeed when running in WSL (Windows Subsystem for Linux), which does not
+# see the USB keys plugged into Windows.
+in_wsl() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null
 }
 
 # Run a command as root: directly when already root, through sudo otherwise.
@@ -792,6 +799,12 @@ cmd_create() {
     mv "$WORK_DIR/$SEED_NAME.iso" "$SEEDS_DIR/$SEED_NAME.iso"
 
     info "Seed ready: $SEEDS_DIR/$SEED_NAME.iso"
+    if in_wsl; then
+        local windows_path
+        windows_path="$(wslpath -w "$SEEDS_DIR/$SEED_NAME.iso" 2>/dev/null || true)"
+        info "WSL cannot write USB keys: write this ISO with a Windows tool such as"
+        info "balenaEtcher or Rufus (DD mode).${windows_path:+ From Windows: $windows_path}"
+    fi
     info "Prototype: any 6-digit code is accepted at boot, and SSH is not opened."
     info "The next steps of 'create' are not implemented yet."
 }
