@@ -2,7 +2,7 @@
 
 A hardened, bootable Alpine Linux USB seed that brings bare-metal machines under the control of your automation tool.
 
-> **Status:** under development (0.1.0). Only the first steps of `nexus-seed create` work so far: the dependency check and the download of the base image. Platforms are listed as tested once validated: see [installation](docs/installation.md#supported-platforms).
+> **Status:** under development (0.1.0). `nexus-seed create` builds a prototype seed so far: it boots to the approval prompt, accepts any code, and does not open SSH yet. Platforms are listed as tested once validated: see [installation](docs/installation.md#supported-platforms).
 
 ## How it works
 

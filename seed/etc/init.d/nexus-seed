@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+#
+# Lock the seed down before the network comes up.
+
+description="Lock the seed down before the network comes up"
+
+depend() {
+	before net firewall
+}
+
+start() {
+	ebegin "Locking the seed down"
+	# No password login for root, even if a login appears on another
+	# console (for example a serial console added on the kernel command line).
+	passwd -l root >/dev/null &&
+		# Keep kernel messages off the approval prompt.
+		dmesg -n 1
+	eend $?
+}

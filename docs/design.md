@@ -19,13 +19,12 @@ Terms such as seed, receiver and controller are defined in the [glossary](glossa
 
 The official Alpine Linux `standard` image for x86_64 (about 400 MB), checked against its signature. The seed is temporary, so the distribution matters little; Alpine was chosen because it is small, and designed to boot from removable media, run from memory, and load a configuration overlay (`apkovl`) at boot. The seed's additions go into that overlay: the system itself is not rebuilt. The image should include the drivers and firmware of Alpine's standard kernel, so the seed boots on as much hardware as possible; this is still to be confirmed on real hardware (see [below](#to-validate-with-a-prototype)).
 
-Added to the image, from Alpine's signed repository:
+Added to the image:
 
-- the seed's scripts and the key's configuration;
-- `nftables` and its dependencies. They must be on the key, because the firewall is loaded before the network comes up;
-- `sudo`, for the `seed` account. Alpine provides `doas` instead, but `sudo` is what most tools expect by default, Ansible included. The `doas-sudo-shim` package, which provides a `sudo` command on top of `doas`, refuses options that Ansible passes by default (`-H`, `-S`). It is on the key so the seed only ever needs to reach the receiver.
+- **The overlay**: the files of the [`seed/`](../seed) folder (approval prompt, firewall, console and service settings), the key's configuration, and the list of services to start. A boot option names the key's volume (`NEXUS_<name>`), so the overlay is loaded from this key only, never from a disk of the machine.
+- **The packages the seed installs at boot**, with all their dependencies, from Alpine's repositories: `nftables`, `dhcpcd`, `openssh-server` and `sudo`, about 7 MB. They are on the key, so the seed needs no network to install them, and the firewall is in place before the network comes up. Alpine checks them against its signed indexes at boot.
 
-Everything else the seed needs is already in the image: `openssh-server`, `dhcpcd`, `wget`.
+`sudo` is for the `seed` account. Alpine provides `doas` instead, but `sudo` is what most tools expect by default, Ansible included. The `doas-sudo-shim` package, which provides a `sudo` command on top of `doas`, refuses options that Ansible passes by default (`-H`, `-S`).
 
 Apart from `sudo`, nothing is added for the user's tool: it installs what it needs once connected. Ansible, for example, needs Python 3 on the machine, and installs it with its `raw` module (`apk add python3`).
 
@@ -37,7 +36,7 @@ Apart from `sudo`, nothing is added for the user's tool: it installs what it nee
 
 1. Download the Alpine Linux ISO and verify its signature. It is kept in `local_resources/cache/` for the next keys.
 2. Generate the key's unique name: 6 random characters, without the ones easily confused (`0`/`O`, `1`/`I`/`L`), for example `K7MQ2X`. The receiver refuses a name it already knows.
-3. Use `xorriso` to add the overlay: the boot scripts, the `nftables` and `sudo` packages, and a configuration holding the key's name and the receiver's address and certificate.
+3. Download the seed's packages and their dependencies, kept in `local_resources/cache/` too, and build the overlay, with a configuration holding the key's name and the receiver's address and certificate. Use `xorriso` to add both to the ISO, with the boot option that loads this overlay.
 4. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app. The entry is named after the key: `nexus-seed: K7MQ2X`.
 5. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused.
 6. Read the key back and compare it with what was written: a failed write is reported at once, not discovered at boot. The checksum is recorded, so the key can be checked later with `nexus-seed verify`: see [security](security.md#checking-a-key).
@@ -52,8 +51,8 @@ Each key has its own TOTP secret, so a key can be traced and revoked on its own.
 
 The order matters. If a step fails, the following ones do not run and the machine stays closed.
 
-1. Load the firewall: nothing inbound.
-2. Bring up the network (DHCP), outbound only.
+1. Lock root's password and load the firewall: nothing inbound.
+2. Bring up the network (DHCP), outbound only. It never starts if step 1 failed: the console then says so.
 3. Show the key's name and ask for the approval code on the console.
 4. Send the code and the machine record to the receiver over HTTPS, checking its certificate.
 5. Rejected: show `REJECTED` and ask again. Approved: show `APPROVED` and the machine's address.
@@ -85,6 +84,7 @@ Firewall (`nftables`): everything is blocked except what is listed.
 - No passwords and no root login, on the console or over SSH.
 - The console offers no shell: only the approval prompt.
 - No other listening service.
+- The overlay is loaded from the key only, never from a disk of the machine.
 
 ## Remaining risks
 
@@ -102,8 +102,8 @@ Handled on installed systems, not by the seed: a rescue access for when the cont
 
 ## To validate with a prototype
 
-- Loading the overlay added to the ISO at boot.
-- Installing `nftables` from the key and loading the firewall before the network comes up.
+- Loading the overlay from the key, found by its volume label, and installing the packages from the key.
+- Loading the firewall before the network comes up.
 - Replacing the console login with the approval prompt.
 - Checking the receiver's certificate with the `wget` included in the image.
 - Network card support on real hardware: drivers and firmware. Test a card that needs firmware (Realtek RTL8125: `r8169` driver, `rtl_nic` firmware) and one that does not (Intel I211). A Realtek card may work without its firmware, so check the kernel messages (`dmesg`) for a firmware loading error, not only that the network comes up.

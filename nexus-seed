@@ -40,10 +40,35 @@ readonly ALPINE_ISO_PATTERN='alpine-standard-[0-9.]+-x86_64\.iso'
 readonly ALPINE_KEY_FILE="$SCRIPT_DIR/keys/alpine-ncopa.asc"
 readonly ALPINE_KEY_FINGERPRINT="0482D84022F52DF1C4E7CD43293ACD0907D9495A"
 
+# Alpine package repositories, for the packages added to the seed. Alpine
+# checks their signature at boot.
+readonly ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine"
+readonly ALPINE_REPOSITORIES="main community"
+
+# Packages installed in the seed at boot, from the key itself: the seed
+# needs no network to install them. Their dependencies are added
+# automatically.
+readonly SEED_PACKAGES="alpine-base dhcpcd nftables openssh-server sudo"
+
+# Services of the seed, by OpenRC runlevel. Alpine's defaults, plus the
+# lockdown and the firewall before the network.
+readonly SERVICES_SYSINIT="devfs dmesg mdev hwdrivers modloop"
+readonly SERVICES_BOOT="modules sysctl hostname bootmisc syslog nexus-seed nftables"
+readonly SERVICES_DEFAULT="dhcpcd"
+readonly SERVICES_SHUTDOWN="mount-ro killprocs"
+
+# Files added to the seed, laid out as in its file system.
+readonly SEED_FILES_DIR="$SCRIPT_DIR/seed"
+
+# Key names: 6 characters, without 0, 1, I, L and O, easily confused.
+readonly NAME_ALPHABET="23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+readonly NAME_LENGTH=6
+
 # Everything local is kept under local_resources/, ignored by Git.
-# Downloaded images are kept in a folder of their own and reused: old
-# images are deleted from it automatically.
+# Downloaded images and packages are kept in a folder of their own and
+# reused: old ones are deleted from it automatically.
 readonly CACHE_DIR="$SCRIPT_DIR/local_resources/cache"
+readonly SEEDS_DIR="$SCRIPT_DIR/local_resources/seeds"
 
 # Temporary folder of the current run, removed on exit.
 WORK_DIR=""
@@ -53,6 +78,12 @@ GNUPG_DIR=""
 
 # Path of the verified Alpine image, set by fetch_base_image.
 BASE_ISO=""
+
+# Name of the key being created, set by cmd_create.
+SEED_NAME=""
+
+# Repositories of packages added to the ISO, set by fetch_packages.
+PACKAGES_DIR=""
 
 # --------------------------------------------------------------------------
 # Output and errors
@@ -104,8 +135,7 @@ Create a USB seed that boots a bare-metal machine into a hardened
 Alpine Linux live system, approved on site with an authenticator code.
 
 Commands:
-  create         Create a seed USB key (in progress: dependencies and
-                 base image only)
+  create         Create a seed (in progress: builds a prototype ISO)
 
 Options:
   -h, --help     Show this help
@@ -129,6 +159,11 @@ Currently implemented:
      manager (brew, apt-get, dnf, pacman or zypper).
   2. Download the latest Alpine Linux "standard" image, verify its
      signature, and keep it in local_resources/cache/ for the next runs.
+  3. Generate the key's unique name.
+  4. Download the packages added to the seed, with their dependencies.
+  5. Build the seed's ISO into local_resources/seeds/<name>.iso.
+
+Prototype: any 6-digit code is accepted at boot, and SSH is not opened.
 
 Options:
   -h, --help     Show this help
@@ -413,6 +448,316 @@ fetch_base_image() {
 }
 
 # --------------------------------------------------------------------------
+# Key name
+# --------------------------------------------------------------------------
+
+# Print a random key name, for example K7MQ2X.
+generate_name() {
+    local alphabet_size="${#NAME_ALPHABET}"
+    # Random bytes from this value up are skipped, so that every character
+    # is equally likely: it is the largest multiple of the alphabet size.
+    local limit=$((256 - 256 % alphabet_size))
+    local name="" byte
+
+    for byte in $(od -An -tu1 -N 64 /dev/urandom); do
+        if [ "$byte" -lt "$limit" ]; then
+            name="$name${NAME_ALPHABET:$((byte % alphabet_size)):1}"
+            if [ "${#name}" -eq "$NAME_LENGTH" ]; then
+                break
+            fi
+        fi
+    done
+    printf '%s\n' "$name"
+}
+
+# --------------------------------------------------------------------------
+# Packages
+# --------------------------------------------------------------------------
+
+# Print the size of a file in bytes.
+file_size() {
+    wc -c <"$1" | tr -d ' '
+}
+
+# Resolve packages and all their dependencies from Alpine package indexes
+# (APKINDEX). Like apk: a name is provided by the package of that name, else
+# by a provider already selected, else by the provider with the highest
+# priority; packages whose install_if conditions are all met are added.
+# Usage: awk -v roots="pkg ..." "$RESOLVE_PACKAGES" repo=main INDEX repo=community INDEX
+# Prints one line per package: repository name version size.
+readonly RESOLVE_PACKAGES='
+BEGIN { RS = ""; FS = "\n" }
+
+function base(token) {
+    sub(/[<>=~].*/, "", token)
+    return token
+}
+
+{
+    name = ""; version = ""; size = ""; deps = ""; provides = ""; when = ""; priority = 0
+    for (i = 1; i <= NF; i++) {
+        field = substr($i, 1, 2); value = substr($i, 3)
+        if (field == "P:") name = value
+        else if (field == "V:") version = value
+        else if (field == "S:") size = value
+        else if (field == "D:") deps = value
+        else if (field == "p:") provides = value
+        else if (field == "i:") when = value
+        else if (field == "k:") priority = value + 0
+    }
+    if (name == "" || name in pkg_version) next
+    pkg_repo[name] = repo; pkg_version[name] = version; pkg_size[name] = size
+    pkg_deps[name] = deps; pkg_provides[name] = provides; pkg_priority[name] = priority
+    if (when != "") pkg_when[name] = when
+    count = split(provides, tokens, " ")
+    for (i = 1; i <= count; i++) {
+        token = base(tokens[i])
+        providers[token] = providers[token] " " name
+    }
+}
+
+function provider(token,    list, count, i, best) {
+    if (token in pkg_version) return token
+    if (!(token in providers)) return ""
+    count = split(providers[token], list, " ")
+    best = ""
+    for (i = 1; i <= count; i++) {
+        if (list[i] in selected) return list[i]
+        if (best == "" || pkg_priority[list[i]] > pkg_priority[best]) best = list[i]
+    }
+    return best
+}
+
+function select(name,    count, tokens, i) {
+    if (name in selected) return
+    selected[name] = 1
+    queue[++queue_end] = name
+    available[name] = 1
+    count = split(pkg_provides[name], tokens, " ")
+    for (i = 1; i <= count; i++) available[base(tokens[i])] = 1
+}
+
+function resolve_queue(    name, count, deps, i, token, chosen) {
+    while (queue_start < queue_end) {
+        name = queue[++queue_start]
+        count = split(pkg_deps[name], deps, " ")
+        for (i = 1; i <= count; i++) {
+            if (deps[i] ~ /^!/) continue
+            token = base(deps[i])
+            chosen = provider(token)
+            if (chosen == "") { missing = missing " " token; continue }
+            select(chosen)
+        }
+    }
+}
+
+END {
+    count = split(roots, list, " ")
+    for (i = 1; i <= count; i++) {
+        chosen = provider(list[i])
+        if (chosen == "") missing = missing " " list[i]
+        else select(chosen)
+    }
+    do {
+        resolve_queue()
+        added = 0
+        for (name in pkg_when) {
+            if (name in selected) continue
+            n = split(pkg_when[name], conditions, " ")
+            met = 1
+            for (j = 1; j <= n; j++) if (!(base(conditions[j]) in available)) { met = 0; break }
+            if (met) { select(name); added = 1 }
+        }
+    } while (added)
+    if (missing != "") {
+        print "missing:" missing > "/dev/stderr"
+        exit 1
+    }
+    for (name in selected) print pkg_repo[name], name, pkg_version[name], pkg_size[name]
+}
+'
+
+# Download the packages added to the seed, with all their dependencies, and
+# lay them out as boot repositories for the ISO: Alpine installs packages
+# from them at boot, and checks them against the signed indexes. Packages
+# are kept in the cache and reused. Sets PACKAGES_DIR.
+fetch_packages() {
+    local branch cache list repo name version size file cached
+    local count=0 total=0 keep="|"
+    local resolver_args=()
+
+    # The repositories of the base image's release, for example v3.25.
+    branch="${BASE_ISO##*/alpine-standard-}"
+    branch="v${branch%.*-x86_64.iso}"
+    cache="$CACHE_DIR/packages/$branch"
+    PACKAGES_DIR="$WORK_DIR/packages"
+    list="$WORK_DIR/packages.list"
+
+    info "Resolving the packages of the seed: $SEED_PACKAGES..."
+    for repo in $ALPINE_REPOSITORIES; do
+        mkdir -p "$PACKAGES_DIR/$repo/x86_64"
+        if ! download --silent --show-error -o "$PACKAGES_DIR/$repo/x86_64/APKINDEX.tar.gz" \
+            "$ALPINE_MIRROR/$branch/$repo/x86_64/APKINDEX.tar.gz"; then
+            die "cannot download the index of the Alpine $repo repository"
+        fi
+        if ! tar -xzOf "$PACKAGES_DIR/$repo/x86_64/APKINDEX.tar.gz" APKINDEX \
+            >"$WORK_DIR/APKINDEX.$repo" 2>/dev/null; then
+            die "cannot read the index of the Alpine $repo repository"
+        fi
+        # Alpine looks for this file to find repositories on the boot media.
+        : >"$PACKAGES_DIR/$repo/.boot_repository"
+        resolver_args+=("repo=$repo" "$WORK_DIR/APKINDEX.$repo")
+    done
+    if ! awk -v roots="$SEED_PACKAGES" "$RESOLVE_PACKAGES" "${resolver_args[@]}" >"$list"; then
+        die "cannot resolve the packages of the seed"
+    fi
+
+    while read -r repo name version size; do
+        file="$name-$version.apk"
+        cached="$cache/$repo/$file"
+        if [ ! -f "$cached" ] || [ "$(file_size "$cached")" != "$size" ]; then
+            mkdir -p "$cache/$repo"
+            if ! download --silent --show-error -o "$cached.part" \
+                "$ALPINE_MIRROR/$branch/$repo/x86_64/$file"; then
+                die "cannot download the package $file"
+            fi
+            if [ "$(file_size "$cached.part")" != "$size" ]; then
+                rm -f "$cached.part"
+                die "the package $file does not have the size given by the index. Run the command again."
+            fi
+            mv "$cached.part" "$cached"
+        fi
+        cp "$cached" "$PACKAGES_DIR/$repo/x86_64/$file"
+        keep="$keep$repo/$file|"
+        count=$((count + 1))
+        total=$((total + size))
+    done <"$list"
+
+    # Packages no longer needed, and other releases, are deleted.
+    for cached in "$cache"/*/*.apk "$cache"/*/*.apk.part; do
+        if [ -f "$cached" ]; then
+            case "$keep" in
+                *"|${cached#"$cache"/}|"*) ;;
+                *) rm -f "$cached" ;;
+            esac
+        fi
+    done
+    for cached in "$CACHE_DIR"/packages/*; do
+        if [ -d "$cached" ] && [ "$cached" != "$cache" ]; then
+            rm -rf "$cached"
+        fi
+    done
+
+    info "Packages ready: $count packages, $((total / 1048576)) MB."
+}
+
+# --------------------------------------------------------------------------
+# Seed image
+# --------------------------------------------------------------------------
+
+# Add services to an OpenRC runlevel of the overlay.
+# Arguments: overlay folder, runlevel, services.
+add_services() {
+    local service
+    mkdir -p "$1/etc/runlevels/$2"
+    for service in $3; do
+        ln -s "/etc/init.d/$service" "$1/etc/runlevels/$2/$service"
+    done
+}
+
+# Build the overlay of the seed, an archive Alpine unpacks at boot (apkovl):
+# the files of seed/, the key's configuration, the packages to install and
+# the services to start. Arguments: archive to create.
+build_overlay() {
+    local stage="$WORK_DIR/overlay"
+    local file mode tar_options
+
+    umask 022
+    mkdir "$stage"
+
+    # Files of the seed, with fixed permissions: 755 for scripts, 644 for
+    # the others, whatever they are in this copy of the repository.
+    (cd "$SEED_FILES_DIR" && find . -type f) >"$WORK_DIR/seed-files"
+    while read -r file; do
+        file="${file#./}"
+        mode=644
+        if [ -x "$SEED_FILES_DIR/$file" ]; then
+            mode=755
+        fi
+        mkdir -p "$(dirname "$stage/$file")"
+        install -m "$mode" "$SEED_FILES_DIR/$file" "$stage/$file"
+    done <"$WORK_DIR/seed-files"
+
+    mkdir -p "$stage/etc/nexus-seed" "$stage/etc/apk"
+    cat >"$stage/etc/nexus-seed/seed.conf" <<EOF
+# Configuration of this key, written by nexus-seed create.
+SEED_NAME="$SEED_NAME"
+SEED_VERSION="$VERSION"
+EOF
+    printf 'nexus-seed-%s\n' "$(tr '[:upper:]' '[:lower:]' <<<"$SEED_NAME")" >"$stage/etc/hostname"
+    printf '%s\n' $SEED_PACKAGES >"$stage/etc/apk/world"
+
+    add_services "$stage" sysinit "$SERVICES_SYSINIT"
+    add_services "$stage" boot "$SERVICES_BOOT"
+    add_services "$stage" default "$SERVICES_DEFAULT"
+    add_services "$stage" shutdown "$SERVICES_SHUTDOWN"
+
+    # Every file belongs to root in the archive. macOS tar (bsdtar) and GNU
+    # tar name these options differently; no macOS metadata is added.
+    if [[ "$(tar --version 2>/dev/null)" == *bsdtar* ]]; then
+        tar_options="--uid 0 --gid 0 --uname root --gname root --no-xattrs --no-mac-metadata"
+    else
+        tar_options="--owner=0 --group=0 --numeric-owner"
+    fi
+    # Only etc and usr are archived: an entry for the root folder itself
+    # would change the permissions of / on the seed.
+    # Word splitting of $tar_options is intended.
+    # shellcheck disable=SC2086
+    if ! COPYFILE_DISABLE=1 tar $tar_options --format=ustar -czf "$1" -C "$stage" etc usr; then
+        die "cannot create the overlay archive"
+    fi
+}
+
+# Build the seed's ISO: the base image, plus the overlay and the package
+# repositories. The boot menus get an option that loads the overlay from
+# this key only, found by its volume name: an overlay left on a disk of the
+# machine is never used. Arguments: overlay archive, ISO to create.
+build_iso() {
+    local volume="NEXUS_$SEED_NAME"
+    local option="apkovl=LABEL=$volume:iso9660:/nexus-seed.apkovl.tar.gz"
+    local boot="$WORK_DIR/boot"
+    local log="$WORK_DIR/xorriso.log"
+
+    mkdir "$boot"
+    if ! xorriso -osirrox on -indev "$BASE_ISO" \
+        -extract /boot/grub/grub.cfg "$boot/grub.cfg.orig" \
+        -extract /boot/syslinux/syslinux.cfg "$boot/syslinux.cfg.orig" >"$log" 2>&1; then
+        cat "$log" >&2
+        die "cannot read the boot menus of the base image"
+    fi
+
+    # UEFI boots with GRUB (linux lines), BIOS with SYSLINUX (APPEND lines).
+    sed -E "s|^([[:space:]]*linux[[:space:]].*)\$|\\1 $option|" \
+        "$boot/grub.cfg.orig" >"$boot/grub.cfg"
+    sed -E "s|^([[:space:]]*APPEND[[:space:]].*)\$|\\1 $option|" \
+        "$boot/syslinux.cfg.orig" >"$boot/syslinux.cfg"
+    if ! grep -q "apkovl=" "$boot/grub.cfg" || ! grep -q "apkovl=" "$boot/syslinux.cfg"; then
+        die "unexpected boot menus in the base image: cannot add the boot option"
+    fi
+
+    if ! xorriso -indev "$BASE_ISO" -outdev "$2" \
+        -volid "$volume" \
+        -map "$1" /nexus-seed.apkovl.tar.gz \
+        -map "$PACKAGES_DIR" /nexus \
+        -map "$boot/grub.cfg" /boot/grub/grub.cfg \
+        -map "$boot/syslinux.cfg" /boot/syslinux/syslinux.cfg \
+        -boot_image any replay >"$log" 2>&1; then
+        cat "$log" >&2
+        die "cannot build the ISO"
+    fi
+}
+
+# --------------------------------------------------------------------------
 # Commands
 # --------------------------------------------------------------------------
 
@@ -435,6 +780,19 @@ cmd_create() {
     WORK_DIR="$(mktemp -d)"
     fetch_base_image
 
+    SEED_NAME="$(generate_name)"
+    info "Key name: $SEED_NAME"
+
+    fetch_packages
+
+    info "Building the seed..."
+    build_overlay "$WORK_DIR/nexus-seed.apkovl.tar.gz"
+    build_iso "$WORK_DIR/nexus-seed.apkovl.tar.gz" "$WORK_DIR/$SEED_NAME.iso"
+    mkdir -p "$SEEDS_DIR"
+    mv "$WORK_DIR/$SEED_NAME.iso" "$SEEDS_DIR/$SEED_NAME.iso"
+
+    info "Seed ready: $SEEDS_DIR/$SEED_NAME.iso"
+    info "Prototype: any 6-digit code is accepted at boot, and SSH is not opened."
     info "The next steps of 'create' are not implemented yet."
 }
 

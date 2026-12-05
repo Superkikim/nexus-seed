@@ -9,7 +9,7 @@
 ./nexus-seed create           # create a key
 ```
 
-`create` currently checks the [dependencies](installation.md#dependencies) and downloads the base image only. The planned form is:
+`create` currently builds a prototype ISO in `local_resources/seeds/<name>.iso`, to write to a USB key yourself (with balenaEtcher, for example). It boots to the approval prompt, accepts any 6-digit code, and does not open SSH yet. The planned form is:
 
 ```sh
 ./nexus-seed create --receiver 192.168.1.10

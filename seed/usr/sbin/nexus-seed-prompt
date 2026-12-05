@@ -1,0 +1,82 @@
+#!/bin/sh
+#
+# Approval prompt of the seed, run by init on the console in place of a login.
+# It never gives a shell: when it exits, init starts it again.
+#
+# Prototype: the receiver does not exist yet. Any 6-digit code is accepted,
+# and SSH is not opened.
+
+. /etc/nexus-seed/seed.conf
+
+# Ctrl-C, Ctrl-\ and Ctrl-Z must not interrupt the prompt.
+trap '' INT QUIT TSTP
+
+# Print the global addresses of the machine, one per line.
+addresses() {
+	ip -o addr show scope global 2>/dev/null |
+		awk '{ sub(/\/.*/, "", $4); print "  " $2 "  " $4 }'
+}
+
+header() {
+	clear
+	printf 'nexus-seed %s\n\n' "$SEED_VERSION"
+	printf 'Key: %s\n\n' "$SEED_NAME"
+}
+
+# Wait forever, keeping the screen as it is.
+halt_here() {
+	while :; do
+		sleep 3600
+	done
+}
+
+# Succeed if the code is approved.
+approve() {
+	# Prototype: no receiver yet.
+	return 0
+}
+
+# Without its firewall, the seed stays offline and says why.
+if ! nft list table inet filter >/dev/null 2>&1; then
+	header
+	printf 'ERROR: the firewall is not loaded. The network stays off.\n'
+	printf 'Create this key again.\n'
+	halt_here
+fi
+
+# Wait for a network address.
+waited=0
+while [ -z "$(addresses)" ]; do
+	header
+	printf 'Waiting for a network address (DHCP)... %ss\n' "$waited"
+	if [ "$waited" -ge 30 ]; then
+		printf '\nNo address yet: check the network cable.\n'
+	fi
+	sleep 2
+	waited=$((waited + 2))
+done
+
+while :; do
+	header
+	printf 'Network:\n%s\n\n' "$(addresses)"
+	printf 'Approval code: '
+	read -r code || code=""
+	case "$code" in
+		[0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+		*)
+			printf '\nThe code has 6 digits.\n'
+			sleep 2
+			continue
+			;;
+	esac
+	if approve "$code"; then
+		break
+	fi
+	printf '\nREJECTED\n'
+	sleep 3
+done
+
+header
+printf 'APPROVED\n\nNetwork:\n%s\n\n' "$(addresses)"
+printf 'Prototype: SSH is not opened yet.\n'
+halt_here
