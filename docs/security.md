@@ -75,4 +75,4 @@ Beyond what `nexus-seed` does, in order of importance:
 
 Each key has its own TOTP secret, stored by the receiver and the authenticator app only, never on the key. A key can therefore be revoked on its own, by removing its secret from the receiver.
 
-The secrets do not follow you to a new phone by themselves. Before changing phones, move the entries with your app's encrypted export. If the phone is lost, revoke its keys and create new ones.
+The secrets stay on the phone. If it is changed, broken or lost, create the keys again: each new key gets a new secret, and the old one is revoked.
