@@ -15,16 +15,17 @@ The seed is never installed and does not touch the disks on its own.
 
 ## Base image
 
-The official Alpine Linux `standard` image for x86_64 (about 400 MB), checked against its signature. The seed is temporary, so the distribution matters little; Alpine was chosen because it is small, and designed to boot from removable media, run from memory, and load a configuration overlay (`apkovl`) at boot. The seed's additions go into that overlay: the system itself is not rebuilt. The image includes the drivers and firmware of Alpine's standard kernel, so the seed boots on as much hardware as possible.
+The official Alpine Linux `standard` image for x86_64 (about 400 MB), checked against its signature. The seed is temporary, so the distribution matters little; Alpine was chosen because it is small, and designed to boot from removable media, run from memory, and load a configuration overlay (`apkovl`) at boot. The seed's additions go into that overlay: the system itself is not rebuilt. The image should include the drivers and firmware of Alpine's standard kernel, so the seed boots on as much hardware as possible; this is still to be confirmed on real hardware (see [below](#to-validate-with-a-prototype)).
 
-Added to the image:
+Added to the image, from Alpine's signed repository:
 
 - the seed's scripts and the key's configuration;
-- `nftables` and its dependencies, from Alpine's signed repository. They must be on the key, because the firewall is loaded before the network comes up.
+- `nftables` and its dependencies. They must be on the key, because the firewall is loaded before the network comes up;
+- `sudo`, for the `seed` account. Alpine provides `doas` instead, but `sudo` is what most tools expect by default, Ansible included. It is on the key so the seed only ever needs to reach the receiver.
 
 Everything else the seed needs is already in the image: `openssh-server`, `dhcpcd`, `wget`.
 
-Nothing is added for the user's tool: it installs what it needs once connected. Ansible, for example, needs Python 3 on the machine, and installs it with its `raw` module (`apk add python3`).
+Apart from `sudo`, nothing is added for the user's tool: it installs what it needs once connected. Ansible, for example, needs Python 3 on the machine, and installs it with its `raw` module (`apk add python3`).
 
 ## Creating a key
 
@@ -33,7 +34,7 @@ Nothing is added for the user's tool: it installs what it needs once connected. 
 ```
 
 1. Download the Alpine Linux ISO and verify its signature. It is kept in `cache/` for the next keys.
-2. Use `xorriso` to add the overlay: the boot scripts, the `nftables` packages, and a configuration holding the key's name and ID and the receiver's address and certificate.
+2. Use `xorriso` to add the overlay: the boot scripts, the `nftables` and `sudo` packages, and a configuration holding the key's name and ID and the receiver's address and certificate.
 3. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app.
 4. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused.
 5. Record a checksum of everything written, so the key can be checked later with `nexus-seed verify`: see [security](security.md#checking-a-key).
@@ -102,7 +103,7 @@ Handled on installed systems, not by the seed: a rescue access for when the cont
 - Installing `nftables` from the key and loading the firewall before the network comes up.
 - Replacing the console login with the approval prompt.
 - Checking the receiver's certificate with the `wget` included in the image.
-- Network card support on real hardware: drivers and firmware.
+- Network card support on real hardware: drivers and firmware. Test a card that needs firmware (Realtek RTL8125: `r8169` driver, `rtl_nic` firmware) and one that does not (Intel I211). A Realtek card may work without its firmware, so check the kernel messages (`dmesg`) for a firmware loading error, not only that the network comes up.
 - Booting the modified ISO in both BIOS and UEFI.
 
 ## Open questions
