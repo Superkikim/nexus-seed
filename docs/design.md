@@ -40,7 +40,7 @@ Apart from `sudo`, nothing is added for the user's tool: it installs what it nee
 3. Use `xorriso` to add the overlay: the boot scripts, the `nftables` and `sudo` packages, and a configuration holding the key's name and the receiver's address and certificate.
 4. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app. The entry is named after the key: `nexus-seed: K7MQ2X`.
 5. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused.
-6. Record a checksum of everything written, so the key can be checked later with `nexus-seed verify`: see [security](security.md#checking-a-key).
+6. Read the key back and compare it with what was written: a failed write is reported at once, not discovered at boot. The checksum is recorded, so the key can be checked later with `nexus-seed verify`: see [security](security.md#checking-a-key).
 
 Requirements: Bash, `curl`, `gpg`, `xorriso`, `qrencode`.
 
