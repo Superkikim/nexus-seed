@@ -70,6 +70,8 @@ The order matters. If a step fails, the following ones do not run and the machin
 
 The seed itself only needs to reach the receiver. Your tool will usually need Internet access, to install packages.
 
+At any time, the machine's power button shuts the seed down cleanly.
+
 ## Approval
 
 The receiver checks the code against the TOTP secret of the key that sent it.
