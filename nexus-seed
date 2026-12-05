@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # nexus-seed: create a USB seed that boots a bare-metal machine into a
-# hardened Debian live system, approved on site with an authenticator code.
+# hardened Alpine Linux live system, approved on site with an
+# authenticator code.
 #
 # Author:      Akim Sissaoui
 # Repository:  https://github.com/Superkikim/nexus-seed
@@ -20,10 +21,36 @@ readonly VERSION="0.1.0"
 readonly REPOSITORY="https://github.com/Superkikim/nexus-seed"
 
 SCRIPT_NAME="${0##*/}"
-readonly SCRIPT_NAME
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_NAME SCRIPT_DIR
 
 # Commands needed to create a seed, as found in PATH.
-readonly DEPENDENCIES="curl xorriso qrencode"
+readonly DEPENDENCIES="curl gpg xorriso qrencode"
+
+# Official Alpine Linux image used as the base of every seed: the latest
+# stable "standard" image, for x86_64. latest-releases.yaml lists the
+# current images of the release folder.
+readonly ALPINE_RELEASES_URL="https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64"
+readonly ALPINE_ISO_PATTERN='alpine-standard-[0-9.]+-x86_64\.iso'
+
+# Key of Alpine's lead developer, which signs each image (.asc file).
+# The public key is shipped in the repository; its fingerprint is pinned
+# here, so a replaced key file is detected.
+# Source: https://alpinelinux.org/downloads/
+readonly ALPINE_KEY_FILE="$SCRIPT_DIR/keys/alpine-ncopa.asc"
+readonly ALPINE_KEY_FINGERPRINT="0482D84022F52DF1C4E7CD43293ACD0907D9495A"
+
+# Downloaded images are kept here and reused (ignored by Git).
+readonly CACHE_DIR="$SCRIPT_DIR/cache"
+
+# Temporary folder of the current run, removed on exit.
+WORK_DIR=""
+
+# Temporary GnuPG home holding the Alpine signing key, set by load_signing_key.
+GNUPG_DIR=""
+
+# Path of the verified Alpine image, set by fetch_base_image.
+BASE_ISO=""
 
 # --------------------------------------------------------------------------
 # Output and errors
@@ -54,6 +81,15 @@ on_error() {
 }
 trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 
+# Remove the temporary folder, whatever the outcome.
+cleanup() {
+    if [ -n "$WORK_DIR" ]; then
+        rm -rf "$WORK_DIR"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
 # --------------------------------------------------------------------------
 # Help and version
 # --------------------------------------------------------------------------
@@ -63,10 +99,11 @@ usage() {
 Usage: $SCRIPT_NAME <command> [options]
 
 Create a USB seed that boots a bare-metal machine into a hardened
-Debian live system, approved on site with an authenticator code.
+Alpine Linux live system, approved on site with an authenticator code.
 
 Commands:
-  create         Create a seed USB key (in progress: checks dependencies only)
+  create         Create a seed USB key (in progress: dependencies and
+                 base image only)
 
 Options:
   -h, --help     Show this help
@@ -84,9 +121,12 @@ Usage: $SCRIPT_NAME create [options]
 
 Create a seed USB key.
 
-Currently implemented: checking the dependencies ($DEPENDENCIES).
-Missing ones can be installed after a single confirmation, with the
-system's package manager (brew, apt-get, dnf, pacman or zypper).
+Currently implemented:
+  1. Check the dependencies ($DEPENDENCIES). Missing ones can be
+     installed after a single confirmation, with the system's package
+     manager (brew, apt-get, dnf, pacman or zypper).
+  2. Download the latest Alpine Linux "standard" image, verify its
+     signature, and keep it in cache/ for the next runs.
 
 Options:
   -h, --help     Show this help
@@ -136,6 +176,9 @@ detect_package_manager() {
 package_name() {
     case "$1:$2" in
         pacman:xorriso) printf 'libisoburn\n' ;;  # Arch ships xorriso in libisoburn
+        dnf:gpg)        printf 'gnupg2\n' ;;
+        zypper:gpg)     printf 'gpg2\n' ;;
+        *:gpg)          printf 'gnupg\n' ;;
         *)              printf '%s\n' "$2" ;;
     esac
 }
@@ -258,6 +301,116 @@ ensure_dependencies() {
 }
 
 # --------------------------------------------------------------------------
+# Base image
+# --------------------------------------------------------------------------
+
+# Download over HTTPS only, following redirections, failing on HTTP errors.
+# Arguments: curl options and URL.
+download() {
+    curl --fail --location --proto '=https' --proto-redir '=https' \
+        --tlsv1.2 --retry 3 "$@"
+}
+
+# Import the Alpine signing key into a temporary GnuPG home, so the user's
+# keyring is never touched, and check its fingerprint. Exits on failure,
+# before anything is downloaded or deleted. Sets GNUPG_DIR.
+load_signing_key() {
+    local fingerprints
+
+    GNUPG_DIR="$WORK_DIR/gnupg"
+    mkdir -m 700 "$GNUPG_DIR"
+    if ! gpg --homedir "$GNUPG_DIR" --batch --quiet --import "$ALPINE_KEY_FILE" 2>/dev/null; then
+        die "cannot read the Alpine signing key: $ALPINE_KEY_FILE"
+    fi
+    fingerprints="$(gpg --homedir "$GNUPG_DIR" --batch --with-colons --fingerprint 2>/dev/null || true)"
+    if ! grep -q "^fpr:::::::::$ALPINE_KEY_FINGERPRINT:\$" <<<"$fingerprints"; then
+        die "$ALPINE_KEY_FILE is not the Alpine signing key (expected fingerprint $ALPINE_KEY_FINGERPRINT). Restore it from the repository."
+    fi
+}
+
+# Succeed if a file is signed by the Alpine signing key.
+# Arguments: file, detached signature.
+signature_is_valid() {
+    local status
+
+    status="$(gpg --homedir "$GNUPG_DIR" --batch --status-fd 1 \
+        --verify "$2" "$1" 2>/dev/null || true)"
+
+    # GOODSIG: valid signature from a key that is neither expired nor revoked.
+    # VALIDSIG ends with the primary key fingerprint, compared to the pinned one.
+    grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" &&
+        grep -q "^\\[GNUPG:\\] VALIDSIG .* $ALPINE_KEY_FINGERPRINT\$" <<<"$status"
+}
+
+# Download the latest Alpine image into the cache, or reuse the cached copy,
+# and verify its signature. Sets BASE_ISO.
+fetch_base_image() {
+    local releases="$WORK_DIR/latest-releases.yaml"
+    local line count name iso part signature old
+
+    load_signing_key
+
+    info "Checking the latest Alpine Linux image..."
+    if ! download --silent --show-error -o "$releases" "$ALPINE_RELEASES_URL/latest-releases.yaml"; then
+        die "cannot download the list of Alpine images from $ALPINE_RELEASES_URL"
+    fi
+
+    # The list is not signed: it only gives the file name, constrained by the
+    # pattern. The image itself is checked against its signature below.
+    line="$(grep -E "^ *file: $ALPINE_ISO_PATTERN\$" "$releases" || true)"
+    count="$(printf '%s' "$line" | grep -c '' || true)"
+    if [ "$count" -ne 1 ]; then
+        die "cannot find a single Alpine standard image in $ALPINE_RELEASES_URL"
+    fi
+    name="${line##* }"
+
+    signature="$WORK_DIR/$name.asc"
+    if ! download --silent --show-error -o "$signature" "$ALPINE_RELEASES_URL/$name.asc"; then
+        die "cannot download the signature of $name"
+    fi
+
+    mkdir -p "$CACHE_DIR"
+    iso="$CACHE_DIR/$name"
+    part="$iso.part"
+
+    if [ -f "$iso" ]; then
+        info "Verifying the cached image $name..."
+        if signature_is_valid "$iso" "$signature"; then
+            BASE_ISO="$iso"
+            info "Alpine Linux image ready: $iso"
+            return 0
+        fi
+        info "The cached image does not match its signature: downloading it again."
+        rm -f "$iso"
+    fi
+
+    info "Downloading $name (about 400 MB). If interrupted, run the command again to resume."
+    if ! download --continue-at - --progress-bar -o "$part" "$ALPINE_RELEASES_URL/$name"; then
+        # An already complete file cannot be resumed: check it before giving up.
+        if [ ! -f "$part" ] || ! signature_is_valid "$part" "$signature"; then
+            die "the download of $name failed. Run the command again to resume it."
+        fi
+    fi
+
+    info "Verifying $name..."
+    if ! signature_is_valid "$part" "$signature"; then
+        rm -f "$part"
+        die "the downloaded image is not signed by the Alpine signing key and was deleted. Run the command again."
+    fi
+    mv "$part" "$iso"
+
+    # Older images, complete or partial, are no longer needed.
+    for old in "$CACHE_DIR"/alpine-standard-*-x86_64.iso "$CACHE_DIR"/alpine-standard-*-x86_64.iso.part; do
+        if [ "$old" != "$iso" ] && [ -f "$old" ]; then
+            rm -f "$old"
+        fi
+    done
+
+    BASE_ISO="$iso"
+    info "Alpine Linux image ready: $iso"
+}
+
+# --------------------------------------------------------------------------
 # Commands
 # --------------------------------------------------------------------------
 
@@ -276,6 +429,10 @@ cmd_create() {
 
     ensure_dependencies
     info "All dependencies are installed: $DEPENDENCIES."
+
+    WORK_DIR="$(mktemp -d)"
+    fetch_base_image
+
     info "The next steps of 'create' are not implemented yet."
 }
 
