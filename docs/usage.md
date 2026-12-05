@@ -7,6 +7,7 @@
 ./nexus-seed --version          # version
 ./nexus-seed create             # create a key, then start the receiver
 ./nexus-seed receiver           # start the receiver for the keys already created
+./nexus-seed remove             # remove keys from the receiver
 ./nexus-seed <command> --help   # help on a command
 ```
 
@@ -36,6 +37,14 @@ On macOS, the system may ask whether `python3` may accept incoming connections: 
 Starts the receiver again, for all the keys created on this computer, until Ctrl-C. It prints each machine that boots with a key, then each approval and refusal. Approved machines are saved in `local_resources/receiver/machines/`.
 
 The keys only work while this computer keeps the address they were created with.
+
+### remove
+
+```sh
+./nexus-seed remove
+```
+
+Lists the keys created on this computer. Choose the ones to remove by their numbers, separated by commas (`1,3`), then confirm. Their TOTP secrets are deleted, and machines booted with them are refused, even by a receiver already running. Then delete their entries from your authenticator app. The USB keys can be written again with `create`.
 
 ### Planned
 

@@ -34,7 +34,7 @@ Details of the firewall rules and accounts are in the [design](design.md#securit
 | **A modified key** (lent, left unattended) | It runs any code. Your tool sends it its configuration, possibly secrets, and the typed code can be captured. | Check the key with `nexus-seed verify` before reusing it; when in doubt, discard it and create a new one. A key with tampered firmware can escape the check. |
 | **Someone sees the code** being typed | Within its 30-second window, they can approve their own machine with a copy of the key. | The receiver lists every approval with the machine's description: check that the count matches. |
 | **Faked hardware details** (serial numbers, model, MAC addresses) | A machine can pass for another one in the inventory. | Treat them as information, never as proof of identity. |
-| **Stolen TOTP secret** (phone or receiver compromised) | The thief can approve any machine with that key. | Protect the receiver; revoke the key. |
+| **Stolen TOTP secret** (phone or receiver compromised) | The thief can approve any machine with that key. | Protect the receiver; remove the key with `nexus-seed remove`. |
 | **Compromised receiver or controller** | Everything: it grants access. | Outside the seed: this is your trusted machine. |
 | **Physical access to the machine** | It can be rebooted into another system. | Outside the seed's scope: physical access already gives full control. |
 
@@ -69,11 +69,11 @@ Beyond what `nexus-seed` does, in order of importance:
    Check that the model boots on your machines before buying several.
 2. **Keep the code out of sight.** Shield the keyboard when typing, and check on the receiver that every approval matches a machine you approved.
 3. **Protect the [receiver and controller](glossary.md).** They hold the TOTP secrets and the controller's SSH key: encrypt their disks, restrict access, keep them updated.
-4. **Revoke a lost key at once**, by removing its secret from the receiver.
+4. **Remove a lost key at once**, with `nexus-seed remove`: machines booted with it are refused.
 5. **Secure Boot with your own keys.** Each machine refuses to boot anything you have not signed, which also stops modified keys. It requires enrolling your keys in the firmware of each machine, and is not supported by `nexus-seed`.
 
 ## TOTP secrets
 
-Each key has its own TOTP secret, stored by the receiver and the authenticator app only, never on the key. A key can therefore be revoked on its own, by removing its secret from the receiver.
+Each key has its own TOTP secret, stored by the receiver and the authenticator app only, never on the key. A key can therefore be revoked on its own, with `nexus-seed remove`, which deletes its secret from the receiver.
 
-The secrets stay on the phone. If it is changed, broken or lost, create the keys again: each new key gets a new secret, and the old one is revoked.
+The secrets stay on the phone. If it is changed, broken or lost, create the keys again, each with a new secret, and remove the old ones with `nexus-seed remove`.
