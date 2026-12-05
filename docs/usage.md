@@ -19,7 +19,7 @@ Exit status: `0` on success, `1` on error, `2` on a wrong command or option.
 ```
 
 1. Builds a seed for a new key, with the address of this computer, which runs the receiver. The address is detected; give it with `--receiver` if needed.
-2. Writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered. If the seed is not written (skipped, or in WSL), its ISO is kept in `local_resources/seeds/<name>.iso`, to write with a tool such as balenaEtcher.
+2. Writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered. If no key is found, it asks whether to look again, let you write the ISO yourself, or quit. To write it yourself (always in WSL), it leaves the ISO in `local_resources/seeds/<name>.iso`, waits until you say the key is written with a tool such as balenaEtcher, then deletes it. Quitting leaves no key registered.
 3. Shows the key's QR code: scan it with your authenticator app. The entry appears as `nexus-seed: <name>`.
 4. Starts the receiver, until Ctrl-C.
 

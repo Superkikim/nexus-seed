@@ -27,7 +27,7 @@ On Windows, run `nexus-seed` in [WSL](https://learn.microsoft.com/windows/wsl/in
 
 Clone it into your Linux home folder (`~`), not into a Windows folder such as `/mnt/c/...`: scripts may not run correctly there.
 
-WSL does not see the USB keys plugged into Windows, so `nexus-seed` cannot write or check them from WSL. It builds the seed's ISO; write it to the key with a Windows tool such as [balenaEtcher](https://etcher.balena.io) or [Rufus](https://rufus.ie) (in DD mode). From Windows, the ISO is in `\\wsl.localhost\<distribution>\home\<user>\nexus-seed\local_resources\seeds\`.
+WSL does not see the USB keys plugged into Windows, so `nexus-seed` cannot write or check them from WSL. It builds the seed's ISO, shows its path as seen from Windows, and waits while you write it to the key with a Windows tool such as [balenaEtcher](https://etcher.balena.io) or [Rufus](https://rufus.ie) (in DD mode).
 
 ## Dependencies
 
@@ -48,8 +48,7 @@ On macOS, Homebrew is not installed for you: see [brew.sh](https://brew.sh). It 
 
 ## Disk space
 
-The Alpine Linux base image, about 400 MB, and the seed's packages, about 7 MB, are downloaded once and kept in `local_resources/cache/`, in the nexus-seed folder. They are replaced when Alpine publishes new versions. Each seed's ISO is written to `local_resources/seeds/`.
-
+The Alpine Linux base image, about 400 MB, and the seed's packages, about 7 MB, are downloaded once and kept in `local_resources/cache/`, in the nexus-seed folder. They are replaced when Alpine publishes new versions.
 `local_resources/` holds everything local to your copy of nexus-seed, and is ignored by Git. You can keep your own files there too, but not in `cache/`: nexus-seed deletes old images from it.
 
 ## On site
