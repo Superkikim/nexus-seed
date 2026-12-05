@@ -21,7 +21,7 @@ The official Alpine Linux `standard` image for x86_64 (about 400 MB), checked ag
 
 Added to the image:
 
-- **The overlay**: the files of the [`seed/`](../seed) folder (approval prompt, firewall, console and service settings), the key's configuration, and the list of services to start. A boot option names the key's volume (`NEXUS_<name>`), so the overlay is loaded from this key only, never from a disk of the machine.
+- **The overlay**: the files of the [`seed/`](../seed) folder (approval prompt, firewall, console and service settings), the key's configuration, and the list of services to start. It is packed in a second initramfs, which the boot loader loads from the key with Alpine's, and a boot option tells Alpine to take it from there: an overlay left on a disk of the machine is never used. The key's volume is named `NEXUS_<name>`.
 - **The packages the seed installs at boot**, with all their dependencies, from Alpine's repositories: `nftables`, `dhcpcd`, `openssh-server` and `sudo`, about 7 MB. They are on the key, so the seed needs no network to install them, and the firewall is in place before the network comes up. Alpine checks them against its signed indexes at boot.
 
 `sudo` is for the `seed` account. Alpine provides `doas` instead, but `sudo` is what most tools expect by default, Ansible included. The `doas-sudo-shim` package, which provides a `sudo` command on top of `doas`, refuses options that Ansible passes by default (`-H`, `-S`).
@@ -111,7 +111,7 @@ Handled on installed systems, not by the seed: a rescue access for when the cont
 
 ## To validate with a prototype
 
-- Loading the overlay from the key, found by its volume label, and installing the packages from the key.
+- Loading the overlay from the second initramfs, and installing the packages from the key.
 - Loading the firewall before the network comes up.
 - Replacing the console login with the approval prompt.
 - Checking the receiver's certificate with `wget`, and the approval through the firewall.
