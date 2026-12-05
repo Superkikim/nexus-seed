@@ -156,6 +156,8 @@ Alpine Linux live system, approved on site with an authenticator code.
 Commands:
   create         Create a seed USB key, then start the receiver
   receiver       Start the receiver, for the keys already created
+  remove         Remove keys from the receiver: machines booted with them
+                 are refused
 
 Options:
   -h, --help     Show this help
@@ -206,6 +208,19 @@ Usage: $SCRIPT_NAME receiver [options]
 Start the receiver on this computer, until Ctrl-C. It checks the codes
 typed on the machines booted with the keys already created here, each on
 its own port. Approved machines are saved in local_resources/receiver/machines/.
+
+Options:
+  -h, --help     Show this help
+EOF
+}
+
+usage_remove() {
+    cat <<EOF
+Usage: $SCRIPT_NAME remove [options]
+
+List the keys created on this computer, and remove the ones you choose
+from the receiver, with their TOTP secrets. Machines booted with a removed
+key are refused, even by a receiver already running.
 
 Options:
   -h, --help     Show this help
@@ -1311,6 +1326,90 @@ cmd_receiver() {
     run_receiver
 }
 
+cmd_remove() {
+    local keys count line choice item names name
+    local -a items
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -h | --help)
+                usage_remove
+                return 0
+                ;;
+            *)
+                usage_error "remove: unknown option '$1'"
+                ;;
+        esac
+    done
+
+    if [ ! -t 0 ]; then
+        die "remove needs an interactive terminal, to choose the keys."
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+        die "python3 is missing: run '$SCRIPT_NAME create' first, which installs it."
+    fi
+    if ! keys="$(python3 "$RECEIVER_PROGRAM" list-keys "$RECEIVER_DIR")"; then
+        die "cannot read the receiver's keys in $RECEIVER_DIR/keys/"
+    fi
+    if [ -z "$keys" ]; then
+        info "No key created on this computer."
+        return 0
+    fi
+
+    info "Keys (created):"
+    count=0
+    while read -r line; do
+        count=$((count + 1))
+        info "  $count) ${line%% *}  (${line#* })"
+    done <<<"$keys"
+
+    while :; do
+        printf 'Remove which keys? [numbers separated by commas, Enter to cancel] '
+        read -r choice || choice=""
+        if [ -z "$choice" ]; then
+            info "No key removed."
+            return 0
+        fi
+        names=""
+        IFS=',' read -ra items <<<"$choice"
+        for item in ${items[@]+"${items[@]}"}; do
+            item="${item//[[:space:]]/}"
+            case "$item" in
+                "" | *[!0-9]*) names="" && break ;;
+            esac
+            if [ "$item" -lt 1 ] || [ "$item" -gt "$count" ]; then
+                names=""
+                break
+            fi
+            name="$(sed -n "${item}p" <<<"$keys")"
+            name="${name%% *}"
+            case " $names " in
+                *" $name "*) ;;
+                *) names="${names:+$names }$name" ;;
+            esac
+        done
+        if [ -n "$names" ]; then
+            break
+        fi
+        info "Invalid choice: $choice"
+    done
+
+    printf 'Remove %s? Machines booted with them will be refused. [y/N] ' "${names// /, }"
+    read -r choice || choice=""
+    case "$choice" in
+        y | Y | yes | Yes | YES) ;;
+        *)
+            info "No key removed."
+            return 0
+            ;;
+    esac
+    for name in $names; do
+        rm -f "$RECEIVER_DIR/keys/$name.json"
+        info "Removed $name."
+    done
+    info "Delete their entries from your authenticator app: nexus-seed: ${names// /, }."
+}
+
 main() {
     case "${1:-}" in
         create)
@@ -1320,6 +1419,10 @@ main() {
         receiver)
             shift
             cmd_receiver "$@"
+            ;;
+        remove)
+            shift
+            cmd_remove "$@"
             ;;
         -h | --help | help)
             usage

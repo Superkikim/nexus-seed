@@ -4,6 +4,7 @@
 Python 3 standard library only. Started by nexus-seed:
 
     nexus-seed-receiver pick-port                   print a random free port
+    nexus-seed-receiver list-keys DATA_DIR          print the keys and their creation dates
     nexus-seed-receiver add-key DATA_DIR NAME PORT  create a key's TOTP secret, print its otpauth URI
     nexus-seed-receiver serve DATA_DIR ADDRESS      listen on the port of every key
 
@@ -213,9 +214,19 @@ def serve(data_dir, address):
         log("Receiver stopped.")
 
 
+def list_keys(data_dir):
+    """Print the keys, oldest first: name, then creation date (UTC)."""
+    records = [json.loads(path.read_text()) for path in (data_dir / "keys").glob("*.json")]
+    for record in sorted(records, key=lambda r: r["created"]):
+        created = datetime.fromisoformat(record["created"])
+        print("%s %s" % (record["name"], created.strftime("%Y-%m-%d %H:%M UTC")))
+
+
 def main(args):
     if len(args) == 1 and args[0] == "pick-port":
         pick_port()
+    elif len(args) == 2 and args[0] == "list-keys":
+        list_keys(Path(args[1]))
     elif len(args) == 4 and args[0] == "add-key":
         add_key(Path(args[1]), args[2], int(args[3]))
     elif len(args) == 3 and args[0] == "serve":
