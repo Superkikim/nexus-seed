@@ -25,7 +25,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_NAME SCRIPT_DIR
 
 # Commands needed to create a seed, as found in PATH.
-readonly DEPENDENCIES="curl gpg openssl python3 qrencode xorriso"
+readonly DEPENDENCIES="curl gpg openssl python3 qrencode ssh-keygen xorriso"
 
 # Official Alpine Linux image used as the base of every seed: the latest
 # stable "standard" image, for x86_64. latest-releases.yaml lists the
@@ -74,6 +74,7 @@ readonly SEEDS_DIR="$SCRIPT_DIR/local_resources/seeds"
 # certificate, key secrets, approved machines) stays in local_resources/.
 readonly RECEIVER_PROGRAM="$SCRIPT_DIR/receiver/nexus-seed-receiver"
 readonly RECEIVER_DIR="$SCRIPT_DIR/local_resources/receiver"
+readonly CONTROLLER_DIR="$SCRIPT_DIR/local_resources/controller"
 
 # Temporary folder of the current run, removed on exit.
 WORK_DIR=""
@@ -190,9 +191,10 @@ checks the codes typed on the machines booted with the key.
      does not see USB keys): it waits until you say the key is written.
   7. Create the key's TOTP secret and show it as a QR code, to scan with
      an authenticator app.
-  8. Start the receiver, until Ctrl-C.
+  8. Start the receiver, until Ctrl-C. For each approved machine, it
+     shows its description and the command to connect to it over SSH.
 
-Prototype: SSH is not opened after approval yet.
+The controller's SSH key is created once, in local_resources/controller/.
 
 Options:
   --receiver ADDRESS  IPv4 address at which machines reach this computer
@@ -273,6 +275,9 @@ package_name() {
         pacman:python3) printf 'python\n' ;;
         dnf:gpg)        printf 'gnupg2\n' ;;
         zypper:gpg)     printf 'gpg2\n' ;;
+        apt-get:ssh-keygen) printf 'openssh-client\n' ;;
+        dnf:ssh-keygen | zypper:ssh-keygen) printf 'openssh-clients\n' ;;
+        *:ssh-keygen)   printf 'openssh\n' ;;
         *:gpg)          printf 'gnupg\n' ;;
         *)              printf '%s\n' "$2" ;;
     esac
@@ -1208,6 +1213,32 @@ ensure_receiver_certificate() {
     printf '%s\n' "$RECEIVER_ADDRESS" >"$RECEIVER_DIR/address"
 }
 
+# Create the controller's SSH key, once, and an SSH client configuration
+# for the approved machines: account seed, this key, and the host keys
+# recorded by the receiver on approval.
+ensure_controller_key() {
+    mkdir -p "$CONTROLLER_DIR"
+    chmod 700 "$CONTROLLER_DIR"
+    if [ ! -f "$CONTROLLER_DIR/id_ed25519" ]; then
+        info "Creating the controller's SSH key in $CONTROLLER_DIR/..."
+        if ! ssh-keygen -q -t ed25519 -N '' -C nexus-seed-controller \
+            -f "$CONTROLLER_DIR/id_ed25519" </dev/null; then
+            die "cannot create the controller's SSH key"
+        fi
+    fi
+    touch "$CONTROLLER_DIR/known_hosts"
+    cat >"$CONTROLLER_DIR/ssh_config" <<EOF
+# SSH client configuration for the machines approved by the receiver,
+# written by nexus-seed. Usage: ssh -F $CONTROLLER_DIR/ssh_config ADDRESS
+Host *
+    User seed
+    IdentityFile "$CONTROLLER_DIR/id_ed25519"
+    IdentitiesOnly yes
+    UserKnownHostsFile "$CONTROLLER_DIR/known_hosts"
+    StrictHostKeyChecking yes
+EOF
+}
+
 # Create the key's TOTP secret on the receiver, and show it as a QR code and
 # as text, to add to an authenticator app.
 register_key() {
@@ -1232,7 +1263,7 @@ run_receiver() {
     fi
     # Ctrl-C stops the receiver, not this script's cleanup.
     trap - INT TERM
-    python3 "$RECEIVER_PROGRAM" serve "$RECEIVER_DIR" "$RECEIVER_ADDRESS" || true
+    python3 "$RECEIVER_PROGRAM" serve "$RECEIVER_DIR" "$RECEIVER_ADDRESS" "$CONTROLLER_DIR" || true
     trap 'exit 130' INT TERM
 }
 
@@ -1272,6 +1303,7 @@ cmd_create() {
     WORK_DIR="$(mktemp -d)"
     set_receiver_address "$address"
     ensure_receiver_certificate
+    ensure_controller_key
     if ! RECEIVER_PORT="$(python3 "$RECEIVER_PROGRAM" pick-port)"; then
         die "cannot find a free port for the receiver"
     fi
@@ -1294,7 +1326,6 @@ cmd_create() {
 
     info ""
     info "Key name: $SEED_NAME. Write it on the key."
-    info "Prototype: SSH is not opened after approval yet."
 
     run_receiver
 }
@@ -1312,12 +1343,13 @@ cmd_receiver() {
         esac
     done
 
-    if ! command -v python3 >/dev/null 2>&1; then
-        die "python3 is missing: run '$SCRIPT_NAME create' first, which installs it."
+    if ! command -v python3 >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1; then
+        die "python3 or ssh-keygen is missing: run '$SCRIPT_NAME create' first, which installs them."
     fi
     if [ ! -f "$RECEIVER_DIR/cert.pem" ] || ! ls "$RECEIVER_DIR"/keys/*.json >/dev/null 2>&1; then
         die "no key created on this computer yet: run '$SCRIPT_NAME create' first."
     fi
+    ensure_controller_key
     RECEIVER_ADDRESS="$(cat "$RECEIVER_DIR/address")"
     if [ "$(detect_address)" != "$RECEIVER_ADDRESS" ]; then
         info "Warning: this computer's address is no longer $RECEIVER_ADDRESS, the one the"
