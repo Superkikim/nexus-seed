@@ -61,10 +61,11 @@ The order matters. If a step fails, the following ones do not run and the machin
 
 1. Lock root's password and load the firewall: nothing inbound.
 2. Bring up the network (DHCP), outbound only. It never starts if step 1 failed: the console then says so.
-3. Show the key's name and ask for the approval code on the console.
-4. Send the code and the machine record to the receiver over HTTPS, checking its certificate.
-5. Rejected: show `REJECTED` and ask again. Approved: show `APPROVED` and the machine's address.
-6. Add the controller's public key, received with the approval, and open SSH to the controller only.
+3. Tell the receiver that the machine has booted, over HTTPS, checking its certificate. The receiver shows it; the console shows whether the receiver was reached.
+4. Show the key's name and ask for the approval code on the console.
+5. Send the code and the machine record to the receiver.
+6. Rejected: show `REJECTED` and ask again. Approved: show `APPROVED` and the machine's address.
+7. Add the controller's public key, received with the approval, and open SSH to the controller only.
 
 The seed itself only needs to reach the receiver. Your tool will usually need Internet access, to install packages.
 

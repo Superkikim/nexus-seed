@@ -45,3 +45,13 @@ Hardware details are declared by the machine and can be faked: use them for info
 | `429` | 3 wrong codes in a row: wait 60 seconds | none |
 
 On approval, the receiver saves the request so that the user's tool can find the machine.
+
+## Boot notice
+
+As soon as it has a network address, before the operator types the code, the seed sends `POST https://<receiver>:<port>/api/v1/boot` with the same body, without `code`. The receiver shows that the machine has booted and is waiting for its code. The seed shows whether the receiver was reached.
+
+| Status | Meaning |
+|---|---|
+| `200` | received: `{"received": true}` |
+| `400` | malformed request |
+| `403` | unknown or revoked key, or not the key's port |

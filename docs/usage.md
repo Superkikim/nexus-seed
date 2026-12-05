@@ -33,7 +33,7 @@ On macOS, the system may ask whether `python3` may accept incoming connections: 
 ./nexus-seed receiver
 ```
 
-Starts the receiver again, for all the keys created on this computer, until Ctrl-C. It prints each approval and refusal. Approved machines are saved in `local_resources/receiver/machines/`.
+Starts the receiver again, for all the keys created on this computer, until Ctrl-C. It prints each machine that boots with a key, then each approval and refusal. Approved machines are saved in `local_resources/receiver/machines/`.
 
 The keys only work while this computer keeps the address they were created with.
 
@@ -48,7 +48,7 @@ The keys only work while this computer keeps the address they were created with.
 1. Run `./nexus-seed create`, write the key, scan its QR code. The receiver starts.
 2. Plug the network cable and the USB key into a machine, and power it on.
 3. Choose the USB key in the boot menu (often `F11` or `F12`).
-4. The screen shows the key's name and the machine's address, and asks for a code. Type the current code for that key from your authenticator app.
+4. The receiver prints that the machine has booted. The screen shows the key's name, the machine's address and whether the receiver was reached, and asks for a code. Type the current code for that key from your authenticator app.
 5. The screen shows `APPROVED`, or why the code was refused, and asks again.
 6. Move the USB key to the next machine.
 
