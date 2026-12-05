@@ -27,7 +27,7 @@ On Windows, run `nexus-seed` in [WSL](https://learn.microsoft.com/windows/wsl/in
 
 Clone it into your Linux home folder (`~`), not into a Windows folder such as `/mnt/c/...`: scripts may not run correctly there.
 
-Writing the USB key from WSL is not supported yet.
+WSL does not see the USB keys plugged into Windows, so `nexus-seed` cannot write or check them from WSL. It builds the seed's ISO; write it to the key with a Windows tool such as [balenaEtcher](https://etcher.balena.io) or [Rufus](https://rufus.ie) (in DD mode). From Windows, the ISO is in `\\wsl.localhost\<distribution>\home\<user>\nexus-seed\local_resources\seeds\`.
 
 ## Dependencies
 
