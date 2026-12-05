@@ -53,7 +53,7 @@ readonly SEED_PACKAGES="alpine-base dhcpcd nftables openssh-server sudo wget"
 # Services of the seed, by OpenRC runlevel. Alpine's defaults, plus the
 # lockdown and the firewall before the network.
 readonly SERVICES_SYSINIT="devfs dmesg mdev hwdrivers modloop"
-readonly SERVICES_BOOT="modules sysctl hostname bootmisc syslog nexus-seed nftables"
+readonly SERVICES_BOOT="modules sysctl hostname bootmisc syslog acpid nexus-seed nftables"
 readonly SERVICES_DEFAULT="dhcpcd"
 readonly SERVICES_SHUTDOWN="mount-ro killprocs"
 
