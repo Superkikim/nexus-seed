@@ -50,7 +50,7 @@ Each key has its own TOTP secret, so a key can be traced and revoked on its own.
 
 ## Receiver
 
-The receiver runs on the computer that creates the keys: `nexus-seed create` starts it, and `nexus-seed receiver` starts it again later. It is a Python program using the standard library only ([`receiver/nexus-receiver`](../receiver/nexus-receiver)). Its data stays in `local_resources/receiver/`: its HTTPS certificate, one file per key with its secret and port, and one file per approved machine.
+The receiver runs on the computer that creates the keys: `nexus-seed create` starts it, and `nexus-seed receiver` starts it again later. It is a Python program using the standard library only ([`receiver/nexus-seed-receiver`](../receiver/nexus-seed-receiver)). Its data stays in `local_resources/receiver/`: its HTTPS certificate, one file per key with its secret and port, and one file per approved machine.
 
 - Its certificate is created for the computer's address, which is written on each key. Keys only work while the computer keeps that address; when it changes, a new certificate is created and the previous keys stop working.
 - It listens on the port of every key, and accepts a key's requests on that port only.

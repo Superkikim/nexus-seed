@@ -3,9 +3,9 @@
 
 Python 3 standard library only. Started by nexus-seed:
 
-    nexus-receiver pick-port                     print a random free port
-    nexus-receiver add-key DATA_DIR NAME PORT    create a key's TOTP secret, print its otpauth URI
-    nexus-receiver serve DATA_DIR ADDRESS        listen on the port of every key
+    nexus-seed-receiver pick-port                   print a random free port
+    nexus-seed-receiver add-key DATA_DIR NAME PORT  create a key's TOTP secret, print its otpauth URI
+    nexus-seed-receiver serve DATA_DIR ADDRESS      listen on the port of every key
 
 Each key has its own random port: the receiver only accepts a key's
 requests on that port.

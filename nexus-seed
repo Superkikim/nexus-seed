@@ -72,7 +72,7 @@ readonly SEEDS_DIR="$SCRIPT_DIR/local_resources/seeds"
 
 # The receiver runs on the computer that creates the keys. Its data (HTTPS
 # certificate, key secrets, approved machines) stays in local_resources/.
-readonly RECEIVER_PROGRAM="$SCRIPT_DIR/receiver/nexus-receiver"
+readonly RECEIVER_PROGRAM="$SCRIPT_DIR/receiver/nexus-seed-receiver"
 readonly RECEIVER_DIR="$SCRIPT_DIR/local_resources/receiver"
 
 # Temporary folder of the current run, removed on exit.
