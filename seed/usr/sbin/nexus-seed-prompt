@@ -3,17 +3,21 @@
 # Approval prompt of the seed, run by init on the console in place of a login.
 # It never gives a shell: when it exits, init starts it again.
 #
-# Prototype: the receiver does not exist yet. Any 6-digit code is accepted,
-# and SSH is not opened.
+# The code is sent to the receiver, whose certificate is on the key. SSH is
+# not opened yet.
 
 . /etc/nexus-seed/seed.conf
+
+RECEIVER_URL="https://$RECEIVER_ADDRESS:$RECEIVER_PORT/api/v1/approve"
+REQUEST=/tmp/approval-request.json
+LOG=/tmp/approval.log
 
 # Ctrl-C, Ctrl-\ and Ctrl-Z must not interrupt the prompt.
 trap '' INT QUIT TSTP
 
-# Print the global addresses of the machine, one per line.
+# Print the global IPv4 addresses of the machine, one per line.
 addresses() {
-	ip -o addr show scope global 2>/dev/null |
+	ip -4 -o addr show scope global 2>/dev/null |
 		awk '{ sub(/\/.*/, "", $4); print "  " $2 "  " $4 }'
 }
 
@@ -30,10 +34,52 @@ halt_here() {
 	done
 }
 
-# Succeed if the code is approved.
+# Print a firmware (DMI) value, without characters that would break the
+# JSON request.
+dmi() {
+	tr -d '"\\\000-\037' <"/sys/class/dmi/id/$1" 2>/dev/null
+}
+
+# Print the description of the machine, as JSON.
+machine_json() {
+	printf '{"manufacturer": "%s", "model": "%s", "system_serial": "%s", "system_uuid": "%s", "interfaces": [' \
+		"$(dmi sys_vendor)" "$(dmi product_name)" "$(dmi product_serial)" "$(dmi product_uuid)"
+	separator=""
+	for path in /sys/class/net/*; do
+		name="${path##*/}"
+		if [ "$name" = "lo" ]; then
+			continue
+		fi
+		mac="$(cat "$path/address" 2>/dev/null)"
+		ip="$(ip -4 -o addr show dev "$name" scope global 2>/dev/null |
+			awk '{ sub(/\/.*/, "", $4); print $4; exit }')"
+		printf '%s{"name": "%s", "mac": "%s", "ip": "%s"}' "$separator" "$name" "$mac" "$ip"
+		separator=", "
+	done
+	printf ']}'
+}
+
+# Send the code and the machine's description to the receiver, checking its
+# certificate. Returns 0 if approved, 1 if the code is wrong, 2 if the
+# receiver imposes a delay, 3 if it cannot be reached.
 approve() {
-	# Prototype: no receiver yet.
-	return 0
+	printf '{"schema": 1, "seed_version": "%s", "seed_id": "%s", "code": "%s", "machine": %s}\n' \
+		"$SEED_VERSION" "$SEED_NAME" "$1" "$(machine_json)" >"$REQUEST"
+	wget -S -o "$LOG" -O /dev/null -T 10 -t 1 \
+		--ca-certificate=/etc/nexus-seed/receiver.pem \
+		--header='Content-Type: application/json' \
+		--post-file="$REQUEST" \
+		"$RECEIVER_URL"
+	case $? in
+		0) return 0 ;;
+		8)
+			if grep -q 'HTTP/[0-9.]* 429' "$LOG"; then
+				return 2
+			fi
+			return 1
+			;;
+		*) return 3 ;;
+	esac
 }
 
 # Without its firewall, the seed stays offline and says why.
@@ -56,6 +102,10 @@ while [ -z "$(addresses)" ]; do
 	waited=$((waited + 2))
 done
 
+# Set the clock if the Internet is reachable: the receiver's certificate is
+# checked against it. Best effort, in the background.
+ntpd -n -q -p pool.ntp.org >/dev/null 2>&1 &
+
 while :; do
 	header
 	printf 'Network:\n%s\n\n' "$(addresses)"
@@ -69,11 +119,18 @@ while :; do
 			continue
 			;;
 	esac
-	if approve "$code"; then
-		break
-	fi
-	printf '\nREJECTED\n'
-	sleep 3
+	printf '\nChecking the code with the receiver...\n'
+	approve "$code"
+	case $? in
+		0) break ;;
+		1) printf '\nREJECTED: wrong code.\n' ;;
+		2) printf '\nToo many wrong codes: wait a minute, then try again.\n' ;;
+		*)
+			printf '\nCannot reach the receiver at %s:%s.\n' "$RECEIVER_ADDRESS" "$RECEIVER_PORT"
+			printf 'Check that it is running, and that this machine is on its network.\n'
+			;;
+	esac
+	sleep 4
 done
 
 header

@@ -2,9 +2,12 @@
 #
 # Firewall of the seed before approval, loaded before the network comes up.
 # Inbound: nothing but replies and what the network itself needs.
-# Outbound: DHCP, DNS and NTP only.
+# Outbound: DHCP, DNS, NTP, and the receiver only.
 
 flush ruleset
+
+# RECEIVER_ADDRESS and RECEIVER_PORT, written by nexus-seed create.
+include "/etc/nexus-seed/receiver.nft"
 
 table inet filter {
     chain input {
@@ -42,6 +45,9 @@ table inet filter {
         udp dport 53 accept
         tcp dport 53 accept
         udp dport 123 accept
+
+        # The approval request, to the receiver only.
+        ip daddr $RECEIVER_ADDRESS tcp dport $RECEIVER_PORT accept
 
         # IPv6 neighbour discovery.
         icmpv6 type {
