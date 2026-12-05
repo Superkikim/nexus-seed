@@ -6,13 +6,18 @@ Python 3 standard library only. Started by nexus-seed:
     nexus-seed-receiver pick-port                   print a random free port
     nexus-seed-receiver list-keys DATA_DIR          print the keys and their creation dates
     nexus-seed-receiver add-key DATA_DIR NAME PORT  create a key's TOTP secret, print its otpauth URI
-    nexus-seed-receiver serve DATA_DIR ADDRESS      listen on the port of every key
+    nexus-seed-receiver serve DATA_DIR ADDRESS CONTROLLER_DIR
+                                                    listen on the port of every key
 
 Each key has its own random port: the receiver only accepts a key's
 requests on that port.
 
 DATA_DIR holds the receiver's certificate (cert.pem, key.pem), one file per
 key in keys/, and one file per approved machine in machines/.
+
+CONTROLLER_DIR holds the controller's SSH key (id_ed25519.pub is sent to the
+seeds on approval), and the known_hosts file where the host key of each
+approved machine is recorded.
 """
 
 import base64
@@ -35,6 +40,7 @@ from urllib.parse import quote
 ISSUER = "nexus-seed"
 NAME_PATTERN = re.compile(r"[0-9A-Z]{6}")
 CODE_PATTERN = re.compile(r"[0-9]{6}")
+HOST_KEY_PATTERN = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}")
 PERIOD = 30          # seconds per TOTP code
 WINDOW = 1           # codes accepted before and after the current one
 MAX_FAILURES = 3     # failures in a row before a delay
@@ -108,8 +114,61 @@ def describe(request):
     return " (%s)" % details if details else ""
 
 
+def size(value, unit, step):
+    """A size in bytes, in the largest unit below it: GB with step 1000, GiB with 1024."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return "?"
+    prefixes = ["", "K", "M", "G", "T", "P"]
+    index = 0
+    while value >= step and index < len(prefixes) - 1:
+        value /= step
+        index += 1
+    infix = "i" if step == 1024 and index else ""
+    return "%.1f %s%s%s" % (value, prefixes[index], infix, unit)
+
+
+def fingerprint(public_key):
+    """The SHA256 fingerprint of an OpenSSH public key, as ssh-keygen -l shows it."""
+    blob = base64.b64decode(public_key.split()[1])
+    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
+
+
+def details(request):
+    """Lines describing an approved machine, for the receiver's output."""
+    machine = request.get("machine")
+    if not isinstance(machine, dict):
+        machine = {}
+    text = lambda key: str(machine.get(key) or "-")
+    lines = [("Manufacturer", text("manufacturer")), ("Model", text("model")),
+             ("Serial", text("system_serial")), ("Board serial", text("board_serial")),
+             ("UUID", text("system_uuid"))]
+    cpu = machine.get("cpu")
+    if isinstance(cpu, dict):
+        lines.append(("CPU", "%s, %s cores, %s threads"
+                      % (cpu.get("model") or "?", cpu.get("cores", "?"), cpu.get("threads", "?"))))
+    if "memory_bytes" in machine:
+        lines.append(("Memory", size(machine["memory_bytes"], "B", 1024)))
+    for interface in machine.get("interfaces") or []:
+        if isinstance(interface, dict):
+            lines.append(("Interface", "  ".join(str(interface.get(k) or "-") for k in
+                                                 ("name", "mac", "ip", "link", "driver"))))
+    for disk in machine.get("disks") or []:
+        if isinstance(disk, dict):
+            lines.append(("Disk", "  ".join(
+                [str(disk.get("name") or "-"), str(disk.get("model") or "-"),
+                 size(disk.get("size_bytes"), "B", 1000),
+                 "S/N " + str(disk.get("serial") or "-")] + (["USB"] if disk.get("usb") else []))))
+    if request.get("ssh_host_key"):
+        lines.append(("Host key", fingerprint(request["ssh_host_key"])))
+    return lines
+
+
 class Handler(BaseHTTPRequestHandler):
     data_dir = None
+    controller_dir = None
+    address = None
     failures = {}    # key name -> (failures in a row, time of the last one)
     lock = threading.Lock()
     timeout = 15
@@ -137,7 +196,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             if self.path == "/api/v1/approve":
                 code = request["code"]
-                if not (isinstance(code, str) and CODE_PATTERN.fullmatch(code)):
+                host_key = request["ssh_host_key"]
+                if not (isinstance(code, str) and CODE_PATTERN.fullmatch(code)
+                        and isinstance(host_key, str) and HOST_KEY_PATTERN.fullmatch(host_key)):
                     raise ValueError
         except (ValueError, KeyError, TypeError):
             return self.reply(400)
@@ -175,14 +236,43 @@ class Handler(BaseHTTPRequestHandler):
         request.pop("code", None)
         request["address"] = client
         request["approved"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        (machines / ("%s-%s.json" % (name, stamp))).write_text(json.dumps(request, indent=2) + "\n")
-        log("APPROVED  key %s, machine %s%s" % (name, client, describe(request)))
-        return self.reply(200, {"approved": True})
+        record = machines / ("%s-%s.json" % (name, stamp))
+        record.write_text(json.dumps(request, indent=2) + "\n")
+
+        # The controller trusts this host key for this address, and no other.
+        known_hosts = self.controller_dir / "known_hosts"
+        with self.lock:
+            lines = known_hosts.read_text().splitlines() if known_hosts.exists() else []
+            lines = [line for line in lines if not line.startswith(client + " ")]
+            lines.append("%s %s" % (client, request["ssh_host_key"]))
+            known_hosts.write_text("\n".join(lines) + "\n")
+
+        log("APPROVED  key %s, machine %s" % (name, client))
+        for label, text in details(request) + [
+                ("Record", shorten(record)),
+                ("Connect", "ssh -F %s %s" % (shorten(self.controller_dir / "ssh_config"), client))]:
+            print("          %-13s %s" % (label, text), flush=True)
+        public_key = (self.controller_dir / "id_ed25519.pub").read_text().split()
+        return self.reply(200, {"approved": True, "controller": self.address,
+                                "ssh_authorized_key": "%s %s nexus-seed-controller"
+                                % (public_key[0], public_key[1])})
 
 
-def serve(data_dir, address):
+def shorten(path):
+    """A path relative to the current folder when inside it, absolute otherwise."""
+    try:
+        return str(Path(path).resolve().relative_to(Path.cwd()))
+    except ValueError:
+        return str(path)
+
+
+def serve(data_dir, address, controller_dir):
     """Listen on the port of every key, until Ctrl-C."""
     Handler.data_dir = data_dir
+    Handler.controller_dir = controller_dir
+    Handler.address = address
+    if not (controller_dir / "id_ed25519.pub").is_file():
+        sys.exit("no controller key in %s" % controller_dir)
     keys = [json.loads(path.read_text()) for path in sorted((data_dir / "keys").glob("*.json"))]
     if not keys:
         sys.exit("no key: create one first")
@@ -229,8 +319,8 @@ def main(args):
         list_keys(Path(args[1]))
     elif len(args) == 4 and args[0] == "add-key":
         add_key(Path(args[1]), args[2], int(args[3]))
-    elif len(args) == 3 and args[0] == "serve":
-        serve(Path(args[1]), args[2])
+    elif len(args) == 4 and args[0] == "serve":
+        serve(Path(args[1]), args[2], Path(args[3]))
     else:
         sys.exit(__doc__)
 
