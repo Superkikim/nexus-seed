@@ -8,7 +8,7 @@ To create a key:
 |---|---|---|
 | macOS (Intel or Apple Silicon) with Homebrew | yes | yes |
 | Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes | `apt-get` (Debian) |
-| Windows, through WSL 1 ([see below](#windows-wsl)) | yes | yes |
+| Windows, through WSL ([see below](#windows-wsl)) | yes | yes |
 | Windows, in Git Bash, PowerShell or the command prompt | no | |
 
 Machines booted with the seed: x86_64, BIOS or UEFI.
@@ -23,33 +23,9 @@ cd nexus-seed
 
 ## Windows (WSL)
 
-On Windows, `nexus-seed` runs in a Debian system provided by WSL 1 (Windows Subsystem for Linux). Debian is the tested choice; any distribution with `apt-get`, `dnf`, `pacman` or `zypper` should work too. It has nothing to do with the seed itself, which is always based on Alpine Linux.
+On Windows, run `nexus-seed` in [WSL](https://learn.microsoft.com/windows/wsl/install), as on Linux.
 
-Why WSL 1 rather than WSL 2: WSL 1 needs no hardware virtualization, so it works on any Windows 10 or 11 machine, physical or virtual, x64 or ARM64. WSL 2 brings nothing to `nexus-seed`. If you already use WSL 2, it works as well.
-
-1. Open **PowerShell as administrator** and enable WSL 1:
-   ```powershell
-   wsl --install --enable-wsl1 --no-distribution
-   ```
-2. Restart Windows.
-3. In **PowerShell as administrator**, install Debian on WSL 1:
-   ```powershell
-   wsl --set-default-version 1
-   wsl --install -d Debian
-   ```
-4. Debian opens and asks for a user name and a password. They are only used inside WSL.
-5. In the Debian window, install Git and get nexus-seed:
-   ```sh
-   sudo apt update && sudo apt install -y git
-   cd ~
-   git clone https://github.com/Superkikim/nexus-seed
-   cd nexus-seed
-   ./nexus-seed --help
-   ```
-
-Later, open Debian from the Start menu, or type `wsl` in PowerShell.
-
-Clone into your Debian home folder (`~`), not into a Windows folder such as `/mnt/c/...`: scripts may not run correctly there.
+Clone it into your Linux home folder (`~`), not into a Windows folder such as `/mnt/c/...`: scripts may not run correctly there.
 
 Writing the USB key from WSL is not supported yet.
 
