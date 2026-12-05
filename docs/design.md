@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A reusable USB key that boots a bare-metal x86_64 machine into a hardened Debian live system. The operator approves the machine on site with a code from an authenticator app. A controller then connects over SSH and does everything else with the tool of the user's choice, including any installation to disk.
+A reusable USB key that boots a bare-metal x86_64 machine into a hardened Alpine Linux live system. The operator approves the machine on site with a code from an authenticator app. A controller then connects over SSH and does everything else with the tool of the user's choice, including any installation to disk.
 
 The seed is never installed and does not touch the disks on its own.
 
@@ -15,7 +15,16 @@ The seed is never installed and does not touch the disks on its own.
 
 ## Base image
 
-The official Debian stable live `standard` image (no desktop), unmodified apart from the additions below. It includes non-free firmware, kept on purpose: the seed should boot on as much hardware as possible.
+The official Alpine Linux `standard` image for x86_64 (about 400 MB), checked against its signature. The seed is temporary, so the distribution matters little; Alpine was chosen because it is small, and designed to boot from removable media, run from memory, and load a configuration overlay (`apkovl`) at boot. The seed's additions go into that overlay: the system itself is not rebuilt. The image includes the drivers and firmware of Alpine's standard kernel, so the seed boots on as much hardware as possible.
+
+Added to the image:
+
+- the seed's scripts and the key's configuration;
+- `nftables` and its dependencies, from Alpine's signed repository. They must be on the key, because the firewall is loaded before the network comes up.
+
+Everything else the seed needs is already in the image: `openssh-server`, `dhcpcd`, `wget`.
+
+Nothing is added for the user's tool: it installs what it needs once connected. Ansible, for example, needs Python 3 on the machine, and installs it with its `raw` module (`apk add python3`).
 
 ## Creating a key
 
@@ -23,13 +32,13 @@ The official Debian stable live `standard` image (no desktop), unmodified apart 
 ./nexus-seed create --name rack-a --receiver 192.168.1.10
 ```
 
-1. Download the Debian live ISO and verify its checksum.
-2. Use `xorriso` to add the boot scripts and a configuration: the key's name and ID, the receiver's address and certificate. The live filesystem is not rebuilt.
+1. Download the Alpine Linux ISO and verify its signature. It is kept in `cache/` for the next keys.
+2. Use `xorriso` to add the overlay: the boot scripts, the `nftables` packages, and a configuration holding the key's name and ID and the receiver's address and certificate.
 3. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app.
 4. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused.
 5. Record a checksum of everything written, so the key can be checked later with `nexus-seed verify`: see [security](security.md#checking-a-key).
 
-Requirements: Bash, `curl`, `xorriso`, `qrencode`.
+Requirements: Bash, `curl`, `gpg`, `xorriso`, `qrencode`.
 
 Missing dependencies can be installed by the script after a single confirmation: see [installation](installation.md#dependencies).
 
@@ -44,10 +53,9 @@ The order matters. If a step fails, the following ones do not run and the machin
 3. Show the key's name and ask for the approval code on the console.
 4. Send the code and the machine record to the receiver over HTTPS, checking its certificate.
 5. Rejected: show `REJECTED` and ask again. Approved: show `APPROVED` and the machine's address.
-6. Install the required packages (SSH server, Python 3 for Ansible, installation tools).
-7. Add the controller's public key, received with the approval, and open SSH to the controller only.
+6. Add the controller's public key, received with the approval, and open SSH to the controller only.
 
-The seed needs Internet access at every boot.
+The seed itself only needs to reach the receiver. Your tool will usually need Internet access, to install packages.
 
 ## Approval
 
@@ -67,10 +75,10 @@ Firewall (`nftables`): everything is blocked except what is listed.
 | Direction | Before approval | After approval |
 |---|---|---|
 | Inbound | replies to established connections, required DHCP and ICMP | adds SSH from the controller only |
-| Outbound | DHCP, DNS, NTP, HTTP and HTTPS (receiver, Debian mirrors) | same |
+| Outbound | DHCP, DNS, NTP, HTTPS to the receiver | adds HTTP and HTTPS, for your tool to install packages |
 
 - A single `seed` account with passwordless `sudo`, reachable only with the controller's key.
-- No passwords, no root login; the default live account is disabled.
+- No passwords and no root login, on the console or over SSH.
 - The console offers no shell: only the approval prompt.
 - No other listening service.
 
@@ -90,12 +98,13 @@ Handled on installed systems, not by the seed: a rescue access for when the cont
 
 ## To validate with a prototype
 
-- Running scripts from the key through `live-config` hooks.
-- Loading the firewall before the network comes up.
+- Loading the overlay added to the ISO at boot.
+- Installing `nftables` from the key and loading the firewall before the network comes up.
 - Replacing the console login with the approval prompt.
+- Checking the receiver's certificate with the `wget` included in the image.
+- Network card support on real hardware: drivers and firmware.
 - Booting the modified ISO in both BIOS and UEFI.
 
 ## Open questions
 
-- Load the system into memory (`toram`) by default, so the key can be removed and reused right away.
-- Download packages while waiting for the code, to save time.
+- Removing the key right after boot: Alpine runs from memory, but may load drivers and firmware from the key later (`modloop`). Copying them to memory at boot would let the key move to the next machine right away.

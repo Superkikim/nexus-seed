@@ -55,7 +55,7 @@ Writing the USB key from WSL is not supported yet.
 
 ## Dependencies
 
-`nexus-seed` needs Bash, `curl`, `xorriso` and `qrencode`. On Arch-based systems, `xorriso` is provided by the `libisoburn` package.
+`nexus-seed` needs Bash, `curl`, `gpg`, `xorriso` and `qrencode`. `gpg` is provided by the `gnupg` package (`gnupg2` with `dnf`, `gpg2` with `zypper`). On Arch-based systems, `xorriso` is provided by the `libisoburn` package.
 
 You do not have to install them beforehand. When one is missing, `nexus-seed create`:
 
@@ -70,11 +70,15 @@ If you answer no, if the installation fails, or if no supported package manager 
 
 On macOS, Homebrew is not installed for you: see [brew.sh](https://brew.sh). It needs Apple's Command Line Tools, not Xcode.
 
+## Disk space
+
+The Alpine Linux base image, about 400 MB, is downloaded once and kept in the `cache/` folder of nexus-seed. It is replaced when Alpine publishes a new version.
+
 ## On site
 
 - Console access to each machine: screen and keyboard, or a BMC virtual console. It is usually needed anyway to choose the USB key at boot.
 - An authenticator app supporting TOTP codes.
-- A network with DHCP and Internet access.
+- A network with DHCP, from which the receiver can be reached. Internet access, if your tool installs packages.
 
 ## On the controller
 

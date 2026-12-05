@@ -1,12 +1,12 @@
 # nexus-seed
 
-A hardened, bootable Debian USB seed that brings bare-metal machines under the control of your automation tool.
+A hardened, bootable Alpine Linux USB seed that brings bare-metal machines under the control of your automation tool.
 
-> **Status:** under development (0.1.0). Only the dependency check of `nexus-seed create` works so far. Platforms are listed as tested once validated: see [installation](docs/installation.md#supported-platforms).
+> **Status:** under development (0.1.0). Only the first steps of `nexus-seed create` work so far: the dependency check and the download of the base image. Platforms are listed as tested once validated: see [installation](docs/installation.md#supported-platforms).
 
 ## How it works
 
-1. `nexus-seed create` prepares a USB key from the official Debian live image.
+1. `nexus-seed create` prepares a USB key from the official Alpine Linux image.
 2. You boot a machine on it. The seed asks for a code from your authenticator app.
 3. Once the code is approved, the seed opens SSH to your controller only.
 4. Your tool (Ansible, OpenTofu, a Python script) takes over.

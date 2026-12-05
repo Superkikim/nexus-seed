@@ -9,7 +9,7 @@
 ./nexus-seed create           # create a key
 ```
 
-`create` currently checks the [dependencies](installation.md#dependencies) only. The planned form is:
+`create` currently checks the [dependencies](installation.md#dependencies) and downloads the base image only. The planned form is:
 
 ```sh
 ./nexus-seed create --name rack-a --receiver 192.168.1.10
