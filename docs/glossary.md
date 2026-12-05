@@ -1,7 +1,7 @@
 # Glossary
 
 - **Approval**: the operator's go-ahead for one machine, given by typing a code on its console. Until a machine is approved, nothing can reach it. See the [design](design.md#approval).
-- **Authenticator app**: a phone app that shows TOTP codes for any service, from a QR code or an `otpauth://` link. Each key appears in it as a separate entry. Open source apps without an account or cloud sync keep the secrets on the phone only, for example [Aegis](https://github.com/beemdevelopment/Aegis) (Android) or [FreeOTP](https://freeotp.github.io) (Android, iOS). Apps tied to one provider's accounts cannot be used.
+- **Authenticator app**: a phone app that shows TOTP codes for any service, from a QR code or an `otpauth://` link. Each key appears in it as a separate entry. Open source apps without an account or cloud sync keep the secrets on the phone only, for example [Aegis](https://github.com/beemdevelopment/Aegis) (Android) or [2FAS](https://github.com/twofas) (Android, iOS).
 - **Base image**: the official Alpine Linux image the seed is built from, downloaded and checked against its signature by `nexus-seed create`. See the [design](design.md#base-image).
 - **Controller**: the machine running your tool (Ansible, OpenTofu, a Python script). It holds the private SSH key and connects to the approved machines. Often the same machine as the receiver.
 - **Key**: the USB key holding a seed. Each key has a name, an ID and its own TOTP secret.
