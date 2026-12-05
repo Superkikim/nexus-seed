@@ -23,6 +23,7 @@ The USB key holds no secret: lost or copied, it is useless without your authenti
 | [Security](docs/security.md) | What is protected, and the remaining risks |
 | [Approval protocol](docs/approval.md) | Request format, to write your own receiver |
 | [Development](docs/development.md) | Branches, versions, releases |
+| [Glossary](docs/glossary.md) | Seed, receiver, controller and other terms |
 
 ## License
 

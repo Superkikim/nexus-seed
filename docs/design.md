@@ -6,13 +6,7 @@ A reusable USB key that boots a bare-metal x86_64 machine into a hardened Alpine
 
 The seed is never installed and does not touch the disks on its own.
 
-## Terms
-
-- **Seed**: the live system on the USB key, and the key itself.
-- **Receiver**: the HTTPS service that seeds contact at boot. It holds the TOTP secret of each key, checks the code typed by the operator, records the machine's description, and answers with the controller's public SSH key, or a refusal.
-- **Controller**: the machine running your tool (Ansible, OpenTofu, a Python script). It holds the private SSH key and connects to the approved machines.
-
-The receiver and the controller are usually the same machine, but do not have to be.
+Terms such as seed, receiver and controller are defined in the [glossary](glossary.md).
 
 ## Principles
 
