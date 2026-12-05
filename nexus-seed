@@ -777,18 +777,37 @@ EOF
 }
 
 # Build the seed's ISO: the base image, plus the overlay and the package
-# repositories. The boot menus get an option that loads the overlay from
-# this key only, found by its volume name: an overlay left on a disk of the
-# machine is never used. Arguments: overlay archive, ISO to create.
+# repositories. The overlay is packed in a second initramfs, loaded by the
+# boot loader with the first one, and the boot menus get an option that loads
+# it from there: an overlay left on a disk of the machine is never used.
+# Arguments: overlay archive, ISO to create.
 build_iso() {
     local volume="NEXUS_$SEED_NAME"
-    local option="apkovl=LABEL=$volume:iso9660:/nexus-seed.apkovl.tar.gz"
+    local option="apkovl=/nexus-seed.apkovl.tar.gz"
+    local initrd="/boot/nexus-seed.img"
     local boot="$WORK_DIR/boot"
     local log="$WORK_DIR/xorriso.log"
-
     local base_volume
 
     mkdir "$boot"
+
+    # The second initramfs: a cpio archive (newc) holding the overlay only.
+    if ! python3 - "$1" "$boot/nexus-seed.img" <<'EOF' >"$log" 2>&1; then
+import sys
+source, target = sys.argv[1:]
+def entry(name, mode, data):
+    name = name.encode() + b"\0"
+    fields = (0, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name), 0)
+    header = b"070701" + b"".join(b"%08X" % f for f in fields)
+    pad = lambda n: b"\0" * (-n % 4)
+    return header + name + pad(len(header) + len(name)) + data + pad(len(data))
+data = open(source, "rb").read()
+open(target, "wb").write(entry("nexus-seed.apkovl.tar.gz", 0o100644, data)
+                         + entry("TRAILER!!!", 0, b""))
+EOF
+        cat "$log" >&2
+        die "cannot build the seed's initramfs"
+    fi
     if ! xorriso -osirrox on -indev "$BASE_ISO" \
         -extract /boot/grub/grub.cfg "$boot/grub.cfg.orig" \
         -extract /boot/grub/efi.img "$boot/efi.img" \
@@ -816,18 +835,22 @@ EOF
         die "unexpected EFI image in the base image: cannot set the volume ID"
     fi
 
-    # UEFI boots with GRUB (linux lines), BIOS with SYSLINUX (APPEND lines).
-    sed -E "s|^([[:space:]]*linux[[:space:]].*)\$|\\1 $option|" \
+    # UEFI boots with GRUB (linux and initrd lines), BIOS with SYSLINUX
+    # (APPEND and INITRD lines, initramfs separated by commas).
+    sed -E -e "s|^([[:space:]]*linux[[:space:]].*)\$|\\1 $option|" \
+        -e "s|^([[:space:]]*initrd[[:space:]].*)\$|\\1 $initrd|" \
         "$boot/grub.cfg.orig" >"$boot/grub.cfg"
-    sed -E "s|^([[:space:]]*APPEND[[:space:]].*)\$|\\1 $option|" \
+    sed -E -e "s|^([[:space:]]*APPEND[[:space:]].*)\$|\\1 $option|" \
+        -e "s|^([[:space:]]*INITRD[[:space:]].*)\$|\\1,$initrd|" \
         "$boot/syslinux.cfg.orig" >"$boot/syslinux.cfg"
-    if ! grep -q "apkovl=" "$boot/grub.cfg" || ! grep -q "apkovl=" "$boot/syslinux.cfg"; then
-        die "unexpected boot menus in the base image: cannot add the boot option"
+    if ! grep -q "apkovl=" "$boot/grub.cfg" || ! grep -q "apkovl=" "$boot/syslinux.cfg" ||
+        ! grep -q "$initrd" "$boot/grub.cfg" || ! grep -q "$initrd" "$boot/syslinux.cfg"; then
+        die "unexpected boot menus in the base image: cannot add the seed's options"
     fi
 
     if ! xorriso -indev "$BASE_ISO" -outdev "$2" \
         -volid "$volume" \
-        -map "$1" /nexus-seed.apkovl.tar.gz \
+        -map "$boot/nexus-seed.img" "$initrd" \
         -map "$PACKAGES_DIR" /nexus \
         -map "$boot/grub.cfg" /boot/grub/grub.cfg \
         -map "$boot/efi.img" /boot/grub/efi.img \
