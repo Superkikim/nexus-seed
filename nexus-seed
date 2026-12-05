@@ -786,12 +786,34 @@ build_iso() {
     local boot="$WORK_DIR/boot"
     local log="$WORK_DIR/xorriso.log"
 
+    local base_volume
+
     mkdir "$boot"
     if ! xorriso -osirrox on -indev "$BASE_ISO" \
         -extract /boot/grub/grub.cfg "$boot/grub.cfg.orig" \
+        -extract /boot/grub/efi.img "$boot/efi.img" \
         -extract /boot/syslinux/syslinux.cfg "$boot/syslinux.cfg.orig" >"$log" 2>&1; then
         cat "$log" >&2
         die "cannot read the boot menus of the base image"
+    fi
+    chmod u+w "$boot/efi.img"
+
+    # In UEFI, Alpine's GRUB finds the ISO by its volume ID, written in the EFI
+    # image: replace it with the key's, padded to the same length.
+    base_volume="$(xorriso -indev "$BASE_ISO" -pvd_info 2>/dev/null |
+        sed -n "s/^Volume Id *: //p")"
+    if ! python3 - "$boot/efi.img" "$base_volume" "$volume" <<'EOF' >"$log" 2>&1; then
+import sys
+path, old, new = sys.argv[1:]
+old = ('--label "%s"' % old).encode()
+new = ('--label "%s"' % new).encode()
+data = open(path, "rb").read()
+if data.count(old) != 1 or len(new) > len(old):
+    sys.exit("volume ID not found once in the EFI image: %r" % old)
+open(path, "wb").write(data.replace(old, new.ljust(len(old))))
+EOF
+        cat "$log" >&2
+        die "unexpected EFI image in the base image: cannot set the volume ID"
     fi
 
     # UEFI boots with GRUB (linux lines), BIOS with SYSLINUX (APPEND lines).
@@ -808,6 +830,7 @@ build_iso() {
         -map "$1" /nexus-seed.apkovl.tar.gz \
         -map "$PACKAGES_DIR" /nexus \
         -map "$boot/grub.cfg" /boot/grub/grub.cfg \
+        -map "$boot/efi.img" /boot/grub/efi.img \
         -map "$boot/syslinux.cfg" /boot/syslinux/syslinux.cfg \
         -boot_image any replay >"$log" 2>&1; then
         cat "$log" >&2
