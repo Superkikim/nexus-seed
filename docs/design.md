@@ -21,7 +21,7 @@ Added to the image, from Alpine's signed repository:
 
 - the seed's scripts and the key's configuration;
 - `nftables` and its dependencies. They must be on the key, because the firewall is loaded before the network comes up;
-- `sudo`, for the `seed` account. Alpine provides `doas` instead, but `sudo` is what most tools expect by default, Ansible included. It is on the key so the seed only ever needs to reach the receiver.
+- `sudo`, for the `seed` account. Alpine provides `doas` instead, but `sudo` is what most tools expect by default, Ansible included. The `doas-sudo-shim` package, which provides a `sudo` command on top of `doas`, refuses options that Ansible passes by default (`-H`, `-S`). It is on the key so the seed only ever needs to reach the receiver.
 
 Everything else the seed needs is already in the image: `openssh-server`, `dhcpcd`, `wget`.
 
