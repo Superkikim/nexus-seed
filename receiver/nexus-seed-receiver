@@ -104,16 +104,6 @@ def log(message):
     print("%s  %s" % (datetime.now().strftime("%H:%M:%S"), message), flush=True)
 
 
-def describe(request):
-    """' (manufacturer, model, serial)' from a request, or '' if it has none."""
-    machine = request.get("machine")
-    if not isinstance(machine, dict):
-        return ""
-    details = ", ".join(str(machine[k]) for k in ("manufacturer", "model", "system_serial")
-                        if machine.get(k))
-    return " (%s)" % details if details else ""
-
-
 def size(value, unit, step):
     """A size in bytes, in the largest unit below it: GB with step 1000, GiB with 1024."""
     try:
@@ -213,8 +203,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403)
 
         if self.path == "/api/v1/boot":
-            log("BOOTED    key %s, machine %s%s: waiting for the code"
-                % (name, client, describe(request)))
+            log("BOOTED    key %s, machine %s: waiting for the code" % (name, client))
             return self.reply(200, {"received": True})
         return self.approve(request, name, code, key["secret"], client)
 
