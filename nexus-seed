@@ -25,7 +25,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_NAME SCRIPT_DIR
 
 # Commands needed to create a seed, as found in PATH.
-readonly DEPENDENCIES="curl gpg xorriso qrencode"
+readonly DEPENDENCIES="curl gpg openssl python3 qrencode xorriso"
 
 # Official Alpine Linux image used as the base of every seed: the latest
 # stable "standard" image, for x86_64. latest-releases.yaml lists the
@@ -48,7 +48,7 @@ readonly ALPINE_REPOSITORIES="main community"
 # Packages installed in the seed at boot, from the key itself: the seed
 # needs no network to install them. Their dependencies are added
 # automatically.
-readonly SEED_PACKAGES="alpine-base dhcpcd nftables openssh-server sudo"
+readonly SEED_PACKAGES="alpine-base dhcpcd nftables openssh-server sudo wget"
 
 # Services of the seed, by OpenRC runlevel. Alpine's defaults, plus the
 # lockdown and the firewall before the network.
@@ -70,6 +70,11 @@ readonly NAME_LENGTH=6
 readonly CACHE_DIR="$SCRIPT_DIR/local_resources/cache"
 readonly SEEDS_DIR="$SCRIPT_DIR/local_resources/seeds"
 
+# The receiver runs on the computer that creates the keys. Its data (HTTPS
+# certificate, key secrets, approved machines) stays in local_resources/.
+readonly RECEIVER_PROGRAM="$SCRIPT_DIR/receiver/nexus-receiver"
+readonly RECEIVER_DIR="$SCRIPT_DIR/local_resources/receiver"
+
 # Temporary folder of the current run, removed on exit.
 WORK_DIR=""
 
@@ -87,6 +92,13 @@ PACKAGES_DIR=""
 
 # "yes" once the seed is written to a USB key and checked, set by write_key.
 KEY_WRITTEN=""
+
+# IPv4 address at which seeds reach the receiver, set by set_receiver_address.
+RECEIVER_ADDRESS=""
+
+# Port of the receiver for the key being created, picked at random for each
+# key: the receiver only accepts a key's requests on its port.
+RECEIVER_PORT=""
 
 # --------------------------------------------------------------------------
 # Output and errors
@@ -138,7 +150,8 @@ Create a USB seed that boots a bare-metal machine into a hardened
 Alpine Linux live system, approved on site with an authenticator code.
 
 Commands:
-  create         Create a seed (in progress: builds a prototype ISO)
+  create         Create a seed USB key, then start the receiver
+  receiver       Start the receiver, for the keys already created
 
 Options:
   -h, --help     Show this help
@@ -154,9 +167,9 @@ usage_create() {
     cat <<EOF
 Usage: $SCRIPT_NAME create [options]
 
-Create a seed USB key.
+Create a seed USB key, then start the receiver on this computer, which
+checks the codes typed on the machines booted with the key.
 
-Currently implemented:
   1. Check the dependencies ($DEPENDENCIES). Missing ones can be
      installed after a single confirmation, with the system's package
      manager (brew, apt-get, dnf, pacman or zypper).
@@ -164,14 +177,32 @@ Currently implemented:
      signature, and keep it in local_resources/cache/ for the next runs.
   3. Generate the key's unique name.
   4. Download the packages added to the seed, with their dependencies.
-  5. Build the seed's ISO.
+  5. Build the seed's ISO, with the receiver's address and certificate.
   6. Write it to a USB key you choose and confirm, then read it back to
      check it. Internal disks are never offered. If the ISO is not written
      (skipped, or in WSL, which does not see USB keys), it is kept in
      local_resources/seeds/<name>.iso, to write with a tool such as
      balenaEtcher.
+  7. Create the key's TOTP secret and show it as a QR code, to scan with
+     an authenticator app.
+  8. Start the receiver, until Ctrl-C.
 
-Prototype: any 6-digit code is accepted at boot, and SSH is not opened.
+Prototype: SSH is not opened after approval yet.
+
+Options:
+  --receiver ADDRESS  IPv4 address at which machines reach this computer
+                      (default: detected)
+  -h, --help          Show this help
+EOF
+}
+
+usage_receiver() {
+    cat <<EOF
+Usage: $SCRIPT_NAME receiver [options]
+
+Start the receiver on this computer, until Ctrl-C. It checks the codes
+typed on the machines booted with the keys already created here, each on
+its own port. Approved machines are saved in local_resources/receiver/machines/.
 
 Options:
   -h, --help     Show this help
@@ -221,6 +252,7 @@ detect_package_manager() {
 package_name() {
     case "$1:$2" in
         pacman:xorriso) printf 'libisoburn\n' ;;  # Arch ships xorriso in libisoburn
+        pacman:python3) printf 'python\n' ;;
         dnf:gpg)        printf 'gnupg2\n' ;;
         zypper:gpg)     printf 'gpg2\n' ;;
         *:gpg)          printf 'gnupg\n' ;;
@@ -707,7 +739,16 @@ build_overlay() {
 # Configuration of this key, written by nexus-seed create.
 SEED_NAME="$SEED_NAME"
 SEED_VERSION="$VERSION"
+RECEIVER_ADDRESS="$RECEIVER_ADDRESS"
+RECEIVER_PORT="$RECEIVER_PORT"
 EOF
+    cat >"$stage/etc/nexus-seed/receiver.nft" <<EOF
+# The receiver, for the firewall. Written by nexus-seed create.
+define RECEIVER_ADDRESS = $RECEIVER_ADDRESS
+define RECEIVER_PORT = $RECEIVER_PORT
+EOF
+    # The seed checks the receiver against this certificate.
+    install -m 644 "$RECEIVER_DIR/cert.pem" "$stage/etc/nexus-seed/receiver.pem"
     printf 'nexus-seed-%s\n' "$(tr '[:upper:]' '[:lower:]' <<<"$SEED_NAME")" >"$stage/etc/hostname"
     printf '%s\n' $SEED_PACKAGES >"$stage/etc/apk/world"
 
@@ -969,12 +1010,106 @@ write_key() {
 }
 
 # --------------------------------------------------------------------------
+# Receiver
+# --------------------------------------------------------------------------
+
+# Print the IPv4 address of this computer on its main network, or nothing.
+detect_address() {
+    local interface
+    case "$(uname -s)" in
+        Darwin)
+            interface="$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }' || true)"
+            if [ -n "$interface" ]; then
+                ipconfig getifaddr "$interface" 2>/dev/null || true
+            fi
+            ;;
+        Linux)
+            ip -4 route get 1.1.1.1 2>/dev/null |
+                awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true
+            ;;
+    esac
+}
+
+# Set RECEIVER_ADDRESS from the --receiver option, or detect it.
+# Arguments: address given with --receiver (may be empty).
+set_receiver_address() {
+    RECEIVER_ADDRESS="${1:-$(detect_address)}"
+    if [ -z "$RECEIVER_ADDRESS" ]; then
+        die "cannot find the address of this computer: give it with --receiver ADDRESS."
+    fi
+    if ! [[ "$RECEIVER_ADDRESS" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+        die "invalid receiver address: $RECEIVER_ADDRESS (an IPv4 address is expected)"
+    fi
+}
+
+# Create the receiver's HTTPS certificate for its address, if it does not
+# exist yet or was made for another address. Keys made for another address
+# no longer work: they would not reach this receiver anyway.
+ensure_receiver_certificate() {
+    mkdir -p "$RECEIVER_DIR"
+    if [ -f "$RECEIVER_DIR/cert.pem" ] && [ -f "$RECEIVER_DIR/key.pem" ] &&
+        [ "$(cat "$RECEIVER_DIR/address" 2>/dev/null)" = "$RECEIVER_ADDRESS" ]; then
+        return 0
+    fi
+    if [ -f "$RECEIVER_DIR/cert.pem" ]; then
+        info "The address of this computer changed: new receiver certificate."
+        info "Keys created for the previous address no longer work."
+    fi
+    info "Creating the receiver's certificate for $RECEIVER_ADDRESS..."
+    if ! openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+        -keyout "$RECEIVER_DIR/key.pem" -out "$RECEIVER_DIR/cert.pem" -days 3650 \
+        -subj "/CN=nexus-seed receiver" \
+        -addext "subjectAltName=IP:$RECEIVER_ADDRESS" >"$WORK_DIR/openssl.log" 2>&1; then
+        cat "$WORK_DIR/openssl.log" >&2
+        die "cannot create the receiver's certificate"
+    fi
+    chmod 600 "$RECEIVER_DIR/key.pem"
+    printf '%s\n' "$RECEIVER_ADDRESS" >"$RECEIVER_DIR/address"
+}
+
+# Create the key's TOTP secret on the receiver, and show it as a QR code and
+# as text, to add to an authenticator app.
+register_key() {
+    local uri secret
+    if ! uri="$(python3 "$RECEIVER_PROGRAM" add-key "$RECEIVER_DIR" "$SEED_NAME" "$RECEIVER_PORT")"; then
+        die "cannot register the key with the receiver"
+    fi
+    secret="${uri#*secret=}"
+    secret="${secret%%&*}"
+    info ""
+    info "Scan this QR code with your authenticator app:"
+    qrencode -t ANSIUTF8 -m 2 "$uri"
+    info "Or add it by hand: account nexus-seed: $SEED_NAME, secret $secret (TOTP, 6 digits, 30 s)."
+}
+
+# Run the receiver in the foreground, until Ctrl-C.
+run_receiver() {
+    info ""
+    info "Boot a machine on the key, then type the code shown by your app."
+    if [ "$(uname -s)" = "Darwin" ]; then
+        info "macOS may ask whether python3 may accept incoming connections: allow it."
+    fi
+    # Ctrl-C stops the receiver, not this script's cleanup.
+    trap - INT TERM
+    python3 "$RECEIVER_PROGRAM" serve "$RECEIVER_DIR" "$RECEIVER_ADDRESS" || true
+    trap 'exit 130' INT TERM
+}
+
+# --------------------------------------------------------------------------
 # Commands
 # --------------------------------------------------------------------------
 
 cmd_create() {
+    local address=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
+            --receiver)
+                if [ "$#" -lt 2 ]; then
+                    usage_error "create: --receiver needs an address"
+                fi
+                address="$2"
+                shift
+                ;;
             -h | --help)
                 usage_create
                 return 0
@@ -983,12 +1118,20 @@ cmd_create() {
                 usage_error "create: unknown option '$1'"
                 ;;
         esac
+        shift
     done
 
     ensure_dependencies
     info "All dependencies are installed: $DEPENDENCIES."
 
     WORK_DIR="$(mktemp -d)"
+    set_receiver_address "$address"
+    ensure_receiver_certificate
+    if ! RECEIVER_PORT="$(python3 "$RECEIVER_PROGRAM" pick-port)"; then
+        die "cannot find a free port for the receiver"
+    fi
+    info "Receiver: https://$RECEIVER_ADDRESS:$RECEIVER_PORT (this computer)"
+
     fetch_base_image
 
     SEED_NAME="$(generate_name)"
@@ -1009,9 +1152,44 @@ cmd_create() {
         info "ISO kept: $SEEDS_DIR/$SEED_NAME.iso"
     fi
 
+    register_key
+
     info ""
     info "Key name: $SEED_NAME. Write it on the key."
-    info "Prototype: any 6-digit code is accepted at boot, and SSH is not opened."
+    info "Prototype: SSH is not opened after approval yet."
+
+    if [ -t 0 ]; then
+        run_receiver
+    else
+        info "Start the receiver with: $SCRIPT_NAME receiver"
+    fi
+}
+
+cmd_receiver() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -h | --help)
+                usage_receiver
+                return 0
+                ;;
+            *)
+                usage_error "receiver: unknown option '$1'"
+                ;;
+        esac
+    done
+
+    if ! command -v python3 >/dev/null 2>&1; then
+        die "python3 is missing: run '$SCRIPT_NAME create' first, which installs it."
+    fi
+    if [ ! -f "$RECEIVER_DIR/cert.pem" ] || ! ls "$RECEIVER_DIR"/keys/*.json >/dev/null 2>&1; then
+        die "no key created on this computer yet: run '$SCRIPT_NAME create' first."
+    fi
+    RECEIVER_ADDRESS="$(cat "$RECEIVER_DIR/address")"
+    if [ "$(detect_address)" != "$RECEIVER_ADDRESS" ]; then
+        info "Warning: this computer's address is no longer $RECEIVER_ADDRESS, the one the"
+        info "keys were created for. Machines will not reach the receiver."
+    fi
+    run_receiver
 }
 
 main() {
@@ -1019,6 +1197,10 @@ main() {
         create)
             shift
             cmd_create "$@"
+            ;;
+        receiver)
+            shift
+            cmd_receiver "$@"
             ;;
         -h | --help | help)
             usage
