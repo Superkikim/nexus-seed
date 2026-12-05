@@ -9,7 +9,9 @@
 ./nexus-seed create           # create a key
 ```
 
-`create` currently builds a prototype ISO in `local_resources/seeds/<name>.iso`, to write to a USB key yourself (with balenaEtcher, for example). It boots to the approval prompt, accepts any 6-digit code, and does not open SSH yet. The planned form is:
+`create` currently builds a prototype seed and writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered. If the seed is not written (skipped, or in WSL), its ISO is kept in `local_resources/seeds/<name>.iso`, to write with a tool such as balenaEtcher.
+
+The prototype boots to the approval prompt, accepts any 6-digit code, and does not open SSH yet. The planned form is:
 
 ```sh
 ./nexus-seed create --receiver 192.0.2.10
