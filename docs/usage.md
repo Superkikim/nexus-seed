@@ -15,6 +15,12 @@
 ./nexus-seed create --name rack-a --receiver 192.168.1.10
 ```
 
+Also planned, to check a key before reusing it (see [security](security.md#checking-a-key)):
+
+```sh
+./nexus-seed verify
+```
+
 Exit status: `0` on success, `1` on error, `2` on a wrong command or option.
 
 ## Operator workflow

@@ -27,6 +27,7 @@ The official Debian stable live `standard` image (no desktop), unmodified apart 
 2. Use `xorriso` to add the boot scripts and a configuration: the key's name and ID, the receiver's address and certificate. The live filesystem is not rebuilt.
 3. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app.
 4. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused.
+5. Record a checksum of everything written, so the key can be checked later with `nexus-seed verify`: see [security](security.md#checking-a-key).
 
 Requirements: Bash, `curl`, `xorriso`, `qrencode`.
 
