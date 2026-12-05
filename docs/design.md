@@ -35,7 +35,7 @@ Apart from `sudo`, nothing is added for the user's tool: it installs what it nee
 ./nexus-seed create --receiver 192.168.1.10
 ```
 
-1. Download the Alpine Linux ISO and verify its signature. It is kept in `cache/` for the next keys.
+1. Download the Alpine Linux ISO and verify its signature. It is kept in `local_resources/cache/` for the next keys.
 2. Generate the key's unique name: 6 random characters, without the ones easily confused (`0`/`O`, `1`/`I`/`L`), for example `K7MQ2X`. The receiver refuses a name it already knows.
 3. Use `xorriso` to add the overlay: the boot scripts, the `nftables` and `sudo` packages, and a configuration holding the key's name and the receiver's address and certificate.
 4. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app. The entry is named after the key: `nexus-seed: K7MQ2X`.

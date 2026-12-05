@@ -40,8 +40,10 @@ readonly ALPINE_ISO_PATTERN='alpine-standard-[0-9.]+-x86_64\.iso'
 readonly ALPINE_KEY_FILE="$SCRIPT_DIR/keys/alpine-ncopa.asc"
 readonly ALPINE_KEY_FINGERPRINT="0482D84022F52DF1C4E7CD43293ACD0907D9495A"
 
-# Downloaded images are kept here and reused (ignored by Git).
-readonly CACHE_DIR="$SCRIPT_DIR/cache"
+# Everything local is kept under local_resources/, ignored by Git.
+# Downloaded images are kept in a folder of their own and reused: old
+# images are deleted from it automatically.
+readonly CACHE_DIR="$SCRIPT_DIR/local_resources/cache"
 
 # Temporary folder of the current run, removed on exit.
 WORK_DIR=""
@@ -126,7 +128,7 @@ Currently implemented:
      installed after a single confirmation, with the system's package
      manager (brew, apt-get, dnf, pacman or zypper).
   2. Download the latest Alpine Linux "standard" image, verify its
-     signature, and keep it in cache/ for the next runs.
+     signature, and keep it in local_resources/cache/ for the next runs.
 
 Options:
   -h, --help     Show this help

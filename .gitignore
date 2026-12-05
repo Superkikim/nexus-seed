@@ -1,11 +1,8 @@
-# Local resources (never committed)
+# Everything local, including the images downloaded by nexus-seed
+# (never committed)
 local_resources/
 
-# Build outputs and downloaded images
-build/
-dist/
-out/
-cache/
+# Images, wherever they are
 *.iso
 *.img
 *.raw
