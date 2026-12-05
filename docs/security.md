@@ -2,7 +2,7 @@
 
 ## Principles
 
-- **The USB key holds no secret.** It contains the key's name and ID, and the receiver's address and certificate, all public. A lost or copied key is useless without the operator's authenticator.
+- **The USB key holds no secret.** It contains the key's name and the receiver's address and certificate, all public. A lost or copied key is useless without the operator's authenticator.
 - **Nothing is reachable before approval.** The firewall is loaded before the network comes up, and blocks all inbound traffic.
 - **Approval happens on site.** The operator types a TOTP code on the machine's console. A device elsewhere on the network cannot see or type that code.
 - **Least access after approval.** SSH is opened to the controller only, with its key only. No passwords, no root login, no shell on the console.

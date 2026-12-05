@@ -12,7 +12,7 @@
 `create` currently checks the [dependencies](installation.md#dependencies) and downloads the base image only. The planned form is:
 
 ```sh
-./nexus-seed create --name rack-a --receiver 192.168.1.10
+./nexus-seed create --receiver 192.168.1.10
 ```
 
 Also planned, to check a key before reusing it (see [security](security.md#checking-a-key)):
@@ -30,7 +30,7 @@ Planned for 0.1.0, for any number of machines.
 **Before going on site**
 
 1. Start the receiver on the controller.
-2. Create one or more keys. For each key, add the TOTP identity shown by `nexus-seed create` to your authenticator app. Write the key's name on it.
+2. Create one or more keys. For each key, scan the QR code shown by `nexus-seed create` with your authenticator app: the entry appears as `nexus-seed: <name>`. Write the key's name on it.
 
 **At each machine**
 

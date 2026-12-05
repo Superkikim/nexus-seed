@@ -12,7 +12,7 @@ When the operator types the code, the seed sends this request to the receiver. I
 {
   "schema": 1,
   "seed_version": "0.1.0",
-  "seed_id": "UUID of the USB key",
+  "seed_id": "name of the USB key, for example K7MQ2X",
   "code": "123456",
   "ssh_host_key": "ssh-ed25519 AAAA...",
   "machine": {
