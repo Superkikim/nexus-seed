@@ -42,7 +42,7 @@ Apart from `sudo`, nothing is added for the user's tool: it installs what it nee
 6. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app. The entry is named after the key: `nexus-seed: K7MQ2X`.
 7. Start the receiver.
 
-Requirements: Bash, `curl`, `gpg`, `openssl`, `python3`, `qrencode`, `xorriso`.
+Requirements: Bash, `curl`, `gpg`, `openssl`, `python3`, `qrencode`, `ssh-keygen`, `xorriso`.
 
 Missing dependencies can be installed by the script after a single confirmation: see [installation](installation.md#dependencies).
 
@@ -54,6 +54,7 @@ The receiver runs on the computer that creates the keys: `nexus-seed create` sta
 
 - Its certificate is created for the computer's address, which is written on each key. Keys only work while the computer keeps that address; when it changes, a new certificate is created and the previous keys stop working.
 - It listens on the port of every key, and accepts a key's requests on that port only.
+- On approval, it sends the controller's public SSH key to the seed, and records the machine's host key. The controller's key is created once, in `local_resources/controller/`, with an SSH client configuration and the `known_hosts` file.
 
 ## Boot sequence
 
@@ -111,12 +112,9 @@ Handled on installed systems, not by the seed: a rescue access for when the cont
 
 ## To validate with a prototype
 
-- Loading the overlay from the second initramfs, and installing the packages from the key.
-- Loading the firewall before the network comes up.
-- Replacing the console login with the approval prompt.
-- Checking the receiver's certificate with `wget`, and the approval through the firewall.
+- Opening SSH after approval, and connecting from the controller.
 - Network card support on real hardware: drivers and firmware. Test cards that need firmware and cards that do not. Some drivers work without their firmware, so check the kernel messages (`dmesg`) for a firmware loading error, not only that the network comes up.
-- Booting the modified ISO in both BIOS and UEFI.
+- Booting the modified ISO in BIOS (UEFI works).
 
 ## Open questions
 

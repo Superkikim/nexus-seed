@@ -31,7 +31,7 @@ WSL does not see the USB keys plugged into Windows, so `nexus-seed` cannot write
 
 ## Dependencies
 
-`nexus-seed` needs Bash, `curl`, `gpg`, `openssl`, `python3` (for the receiver, standard library only), `qrencode` and `xorriso`. `gpg` is provided by the `gnupg` package (`gnupg2` with `dnf`, `gpg2` with `zypper`). On Arch-based systems, `python3` is provided by the `python` package and `xorriso` by `libisoburn`.
+`nexus-seed` needs Bash, `curl`, `gpg`, `openssl`, `python3` (for the receiver, standard library only), `qrencode`, `ssh-keygen` and `xorriso`. `gpg` is provided by the `gnupg` package (`gnupg2` with `dnf`, `gpg2` with `zypper`), `ssh-keygen` by the OpenSSH client (`openssh-client` with `apt-get`, `openssh-clients` with `dnf` and `zypper`, `openssh` otherwise; included in macOS). On Arch-based systems, `python3` is provided by the `python` package and `xorriso` by `libisoburn`.
 
 You do not have to install them beforehand. When one is missing, `nexus-seed create`:
 

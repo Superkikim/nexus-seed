@@ -22,7 +22,7 @@ Exit status: `0` on success, `1` on error, `2` on a wrong command or option.
 1. Builds a seed for a new key, with the address of this computer, which runs the receiver. The address is detected; give it with `--receiver` if needed.
 2. Writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered. If no key is found, it asks whether to look again, let you write the ISO yourself, or quit. To write it yourself (always in WSL), it leaves the ISO in `local_resources/seeds/<name>.iso`, waits until you say the key is written with a tool such as balenaEtcher, then deletes it. Quitting leaves no key registered.
 3. Shows the key's QR code: scan it with your authenticator app. The entry appears as `nexus-seed: <name>`.
-4. Starts the receiver, until Ctrl-C.
+4. Starts the receiver, until Ctrl-C. For each approved machine, it shows its description and the command to connect to it.
 
 Each key reaches the receiver on its own random port, and only works on that port.
 
@@ -58,7 +58,23 @@ Lists the keys created on this computer. Choose the ones to remove by their numb
 2. Plug the network cable and the USB key into a machine, and power it on.
 3. Choose the USB key in the boot menu (often `F11` or `F12`).
 4. The receiver prints that the machine has booted. The screen shows the key's name, the machine's address and whether the receiver was reached, and asks for a code. Type the current code for that key from your authenticator app.
-5. The screen shows `APPROVED`, or why the code was refused, and asks again.
+5. The screen shows `APPROVED` and opens SSH, or shows why the code was refused and asks again. The receiver shows the machine's description and the command to connect to it.
 6. Move the USB key to the next machine.
 
-Prototype: SSH is not opened after approval yet. Your tool will then connect to the approved machines and take over: see the [design](design.md#after-approval).
+## Connecting to a machine
+
+`create` makes the controller's SSH key once, in `local_resources/controller/`, with an SSH client configuration. From the nexus-seed folder:
+
+```sh
+ssh -F local_resources/controller/ssh_config 192.0.2.50
+```
+
+It connects as `seed`, which has `sudo` without password, and checks the machine's host key, recorded by the receiver on approval. The description of each approved machine is in `local_resources/receiver/machines/`, as JSON: see the [approval request](approval.md).
+
+Your tool connects the same way, for example Ansible:
+
+```sh
+ansible all -i 192.0.2.50, -u seed -b --ssh-common-args "-F local_resources/controller/ssh_config" -m raw -a "apk add python3"
+```
+
+Then it takes over: see the [design](design.md#after-approval).
