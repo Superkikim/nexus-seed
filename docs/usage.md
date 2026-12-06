@@ -21,7 +21,7 @@ Exit status: `0` on success, `1` on error, `2` on a wrong command or option.
 ```
 
 1. Builds a seed for a new key, with the address of this computer, which runs the receiver. The address is detected; give it with `--receiver` if needed.
-2. Writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered. If no key is found, it asks whether to look again, let you write the ISO yourself, or quit. To write it yourself (always in WSL), it leaves the ISO in `local_resources/seeds/<name>.iso`, waits until you say the key is written with a tool such as balenaEtcher, then deletes it. Quitting leaves no key registered.
+2. Writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered, but **external disks can be, and the one you choose is erased**: check its name and size. If no key is found, it asks whether to look again, let you write the ISO yourself, or quit. To write it yourself (always in WSL), it leaves the ISO in `local_resources/seeds/<name>.iso`, waits until you say the key is written with a tool such as balenaEtcher, then deletes it. Quitting leaves no key registered.
 3. Shows the key's QR code: scan it with your authenticator app. The entry appears as `nexus-seed: <name>`. It is shown only once: anyone who sees or photographs it can approve machines with the key. Once you confirm it is scanned, the screen and the terminal's scrollback are cleared. Quitting instead leaves no key registered.
 4. Starts the receiver, until Ctrl-C. For each approved machine, it shows its description and the command to connect to it. To check a key meanwhile, run `verify` in another terminal.
 
@@ -37,7 +37,7 @@ On macOS, the system may ask whether `python3` may accept incoming connections: 
 
 Starts the receiver again, for all the keys created on this computer, until Ctrl-C. It prints each machine that boots with a key, then each approval and refusal. Approved machines are saved in `local_resources/receiver/machines/`.
 
-The keys only work while this computer keeps the address they were created with.
+The keys only work while this computer keeps the address they were created with. If it changes, do not run `create` with the new address unless you mean to replace them: it makes a new certificate, and the previous keys stop working for good, even if the old address comes back.
 
 ### remove
 
@@ -55,16 +55,16 @@ Lists the keys created on this computer. Choose the ones to remove by their numb
 
 Lists the USB keys. Choose one: it is read back (requires `sudo`) and compared with the checksum recorded when it was created on this computer. Do it before reusing a key that left your hands: see [security](security.md#checking-a-key). A modified key must not be used: remove it and discard the USB key.
 
-It also checks a key you wrote yourself. It cannot run in WSL, which does not see USB keys.
+It also checks a key you wrote yourself. It cannot run in WSL, which does not see USB keys: create a new key instead.
 
 ## Operator workflow
 
 1. Run `./nexus-seed create`, write the key, scan its QR code. The receiver starts.
 2. Plug the network cable and the USB key into a machine, and power it on.
-3. Choose the USB key in the boot menu (often `F11` or `F12`).
+3. Choose the USB key in the boot menu (often `F11` or `F12`). Secure Boot must be [disabled](installation.md#on-site).
 4. The receiver prints that the machine has booted. The screen shows the key's name and the machine's address, and once the receiver is reached, asks for a code. If it cannot be reached, the screen says why and what to check, and tries again when you press Enter. Type the current code for that key from your authenticator app.
 5. The screen shows `APPROVED` and accepts SSH connections from the controller, or shows why the code was refused and asks again. The receiver shows the machine's description and the command to connect to it.
-6. Move the USB key to the next machine.
+6. Leave the USB key plugged in until your tool has finished with the machine: the seed may still load drivers from it. Then move it to the next machine.
 
 ## Connecting to a machine
 
@@ -74,7 +74,7 @@ It also checks a key you wrote yourself. It cannot run in WSL, which does not se
 ssh -F local_resources/controller/ssh_config 192.0.2.50
 ```
 
-It connects as `seed`, which has `sudo` without password, and checks the machine's host key, recorded by the receiver on approval. The description of each approved machine is in `local_resources/receiver/machines/`, as JSON: see the [approval request](approval.md).
+It connects as `seed`, which has full control of the machine, through `sudo` without password, and checks the machine's host key, recorded by the receiver on approval. The description of each approved machine is in `local_resources/receiver/machines/`, as JSON: see the [approval request](approval.md).
 
 Your tool connects the same way, for example Ansible:
 
@@ -102,4 +102,4 @@ sudo nft add rule inet filter output tcp dport 22 accept                        
 sudo nft list ruleset                                                           # show the rules
 ```
 
-The seed runs from memory: every change is lost when the machine restarts.
+The seed runs from memory: changes to the seed itself are lost when the machine restarts. What you write to the machine's disks stays.

@@ -5,7 +5,7 @@
 - **The USB key holds no secret.** It contains the key's name and the receiver's address and certificate, all public. A lost or copied key is useless without the operator's authenticator.
 - **Nothing is reachable before approval.** The firewall is loaded before the network comes up, and blocks all inbound traffic.
 - **Approval happens on site.** The operator types a TOTP code on the machine's console. A device elsewhere on the network cannot see or type that code.
-- **Least access after approval.** SSH accepts connections from the controller only, with its key only. No passwords, no root login, no shell on the console.
+- **Only the controller gets in after approval.** SSH accepts connections from the controller only, with its key only. No passwords, no root login, no shell on the console. The controller then has full control of the machine: its `seed` account has `sudo` without password.
 - **A key cannot prove its own integrity.** It is checked from a trusted computer, never by itself.
 
 Details of the firewall rules and accounts are in the [design](design.md#security).
@@ -32,7 +32,7 @@ Details of the firewall rules and accounts are in the [design](design.md#securit
 | Risk | Consequence | Mitigation |
 |---|---|---|
 | **A modified key** (lent, left unattended) | It runs any code. Your tool sends it its configuration, possibly secrets, and the typed code can be captured. | Check the key with `nexus-seed verify` before reusing it; when in doubt, discard it and create a new one. A key with tampered firmware can escape the check. |
-| **Someone sees the code** being typed | Within its 30-second window, they can approve their own machine with a copy of the key. | The receiver lists every approval with the machine's description: check that the count matches. |
+| **Someone sees the code** being typed | While it is valid, up to one minute after it appears, they can approve their own machine with a copy of the key. | The receiver lists every approval with the machine's description: check that the count matches. |
 | **Faked hardware details** (serial numbers, model, MAC addresses) | A machine can pass for another one in the inventory. | Treat them as information, never as proof of identity. |
 | **Stolen TOTP secret** (phone or receiver compromised) | The thief can approve any machine with that key. | Protect the receiver; remove the key with `nexus-seed remove`. |
 | **Compromised receiver or controller** | Everything: it grants access. | Outside the seed: this is your trusted machine. |
@@ -49,6 +49,8 @@ Before reusing a key that left your hands, plug it into that computer and run:
 ```
 
 It reads the key back and compares it with the checksum. Any change to the content changes the checksum. Booting a machine does not: the seed never writes to its key.
+
+`verify` does not work in WSL, which does not see USB keys: create a new key instead.
 
 Creating a new key is about as quick, and gives the same guarantee. The check tells you more: whether the key was tampered with while out of your sight.
 
@@ -70,7 +72,7 @@ Beyond what `nexus-seed` does, in order of importance:
 2. **Keep the code out of sight.** Shield the keyboard when typing, and check on the receiver that every approval matches a machine you approved.
 3. **Protect the [receiver and controller](glossary.md).** They hold the TOTP secrets and the controller's SSH key: encrypt their disks, restrict access, keep them updated.
 4. **Remove a lost key at once**, with `nexus-seed remove`: machines booted with it are refused.
-5. **Secure Boot with your own keys.** Each machine refuses to boot anything you have not signed, which also stops modified keys. It requires enrolling your keys in the firmware of each machine, and is not supported by `nexus-seed`.
+5. **Secure Boot with your own keys.** Each machine refuses to boot anything you have not signed, which also stops modified keys. It requires enrolling your keys in the firmware of each machine, and is not supported by `nexus-seed`, which needs Secure Boot [disabled](installation.md#on-site).
 
 ## TOTP secrets
 

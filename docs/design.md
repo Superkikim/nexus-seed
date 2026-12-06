@@ -38,7 +38,7 @@ Apart from `sudo`, nothing is added for the user's tool: it installs what it nee
 2. Generate the key's unique name: 6 random characters, without the ones easily confused (`0`/`O`, `1`/`I`/`L`), for example `K7MQ2X`. The receiver refuses a name it already knows.
 3. Pick the key's receiver port at random, among the free dynamic ports (49152 to 65535).
 4. Download the seed's packages and their dependencies, kept in `local_resources/cache/` too, and build the overlay, with a configuration holding the key's name, and the receiver's address, port and certificate. Use `xorriso` to add both to the ISO, with the boot option that loads this overlay.
-5. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused. Read the key back and compare it with what was written: a failed write is reported at once, not discovered at boot. Record its checksum, so the key can be checked later with `nexus-seed verify` (see [security](security.md#checking-a-key)).
+5. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused; external disks are not. Read the key back and compare it with what was written: a failed write is reported at once, not discovered at boot. Record its checksum, so the key can be checked later with `nexus-seed verify` (see [security](security.md#checking-a-key)).
 6. Create a TOTP secret for this key, register it with the receiver, and display it once as a QR code and as text, to add to any authenticator app. The screen is cleared once the user confirms it is scanned: the secret is never shown again. The entry is named after the key: `nexus-seed: K7MQ2X`.
 7. Start the receiver.
 
@@ -52,7 +52,7 @@ Each key has its own TOTP secret, so a key can be traced and revoked on its own.
 
 The receiver runs on the computer that creates the keys: `nexus-seed create` starts it, and `nexus-seed receiver` starts it again later. It is a Python program using the standard library only ([`receiver/nexus-seed-receiver`](../receiver/nexus-seed-receiver)). Its data stays in `local_resources/receiver/`: its HTTPS certificate, one file per key with its secret and port, and one file per approved machine.
 
-- Its certificate is created for the computer's address, which is written on each key. Keys only work while the computer keeps that address; when it changes, a new certificate is created and the previous keys stop working.
+- Its certificate is created for the computer's address, which is written on each key. Keys only work while the computer keeps that address. Running `create` with another address makes a new certificate: the previous keys then stop working for good.
 - It listens on the port of every key, and accepts a key's requests on that port only.
 - On approval, it sends the controller's public SSH key to the seed, and records the machine's host key. The controller's key is created once, in `local_resources/controller/`, with an SSH client configuration and the `known_hosts` file.
 
@@ -76,9 +76,9 @@ At any time, the machine's power button shuts the seed down cleanly.
 
 The receiver checks the code against the TOTP secret of the key that sent it.
 
-- A code only approves the request that carried it.
+- Each machine needs its own request, with a valid code.
 - After 3 failures in a row for a key, the receiver refuses its requests for 60 seconds.
-- The current code can approve several machines within its 30-second window, so an operator does not wait between servers. The previous and next codes are accepted too, for small clock differences.
+- A code is not single-use: it can approve several machines while it is valid, so an operator does not wait between servers. The previous and next codes are accepted too, for small clock differences: a code stays valid up to one minute after it appears.
 - The receiver's clock must be right. The machine's clock only needs to be later than the key's creation, for the receiver's certificate to be accepted; otherwise the console says so.
 
 The [approval request](approval.md) carries a description of the machine and the SSH host key generated at boot, so the controller can verify the machine it connects to.
@@ -92,7 +92,7 @@ Firewall (`nftables`): everything is blocked except what is listed.
 | Inbound | replies to established connections, required DHCP and ICMP | adds SSH from the controller only |
 | Outbound | DHCP, DNS, NTP, and the receiver: its address and the key's port only | adds HTTP and HTTPS, for your tool to install packages |
 
-- A single `seed` account with passwordless `sudo`, reachable only with the controller's key.
+- A single `seed` account, reachable only with the controller's key. It has full control of the machine, through passwordless `sudo`.
 - No passwords and no root login, on the console or over SSH.
 - The console offers no shell: only the approval prompt.
 - No other listening service.
@@ -114,4 +114,4 @@ Installing to disk is never triggered by the approval alone.
 
 ## Open questions
 
-- Removing the key right after boot: Alpine runs from memory, but may load drivers and firmware from the key later (`modloop`). Copying them to memory at boot would let the key move to the next machine right away.
+- Removing the key right after boot: Alpine runs from memory, but may load drivers and firmware from the key later (`modloop`). Until this is tested, the key stays plugged in until your tool has finished. Copying them to memory at boot would let it move to the next machine right away.
