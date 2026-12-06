@@ -102,6 +102,10 @@ MANUAL_ISO=""
 # SHA-256 checksum of the ISO being written, set by cmd_create.
 ISO_SHA256=""
 
+# Key whose QR code is on screen, not yet confirmed as scanned: on exit, the
+# screen is cleared and the key removed from the receiver. Set by register_key.
+PENDING_KEY=""
+
 # USB key chosen by the user, set by choose_usb_key: device (empty when the
 # user writes the key themselves) and description.
 KEY_DEVICE=""
@@ -145,6 +149,11 @@ trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 
 # Remove the temporary folder, whatever the outcome.
 cleanup() {
+    if [ -n "$PENDING_KEY" ]; then
+        hide_screen
+        rm -f "$RECEIVER_DIR/keys/$PENDING_KEY.json"
+        printf '%s: key %s is not registered: create a new key.\n' "$SCRIPT_NAME" "$PENDING_KEY" >&2
+    fi
     if [ -n "$WORK_DIR" ]; then
         rm -rf "$WORK_DIR"
     fi
@@ -203,7 +212,8 @@ checks the codes typed on the machines booted with the key.
      ISO yourself, with a tool such as balenaEtcher (always in WSL, which
      does not see USB keys): it waits until you say the key is written.
   7. Create the key's TOTP secret and show it as a QR code, to scan with
-     an authenticator app.
+     an authenticator app. It is shown only once: once you confirm it is
+     scanned, the screen is cleared.
   8. Start the receiver, until Ctrl-C. For each approved machine, it
      shows its description and the command to connect to it over SSH.
 
@@ -1322,28 +1332,57 @@ Host *
 EOF
 }
 
-# Create the key's TOTP secret on the receiver, and show it as a QR code and
-# as text, to add to an authenticator app.
+# Clear the screen and the terminal's scrollback.
+hide_screen() {
+    if [ -t 1 ]; then
+        printf '\033[H\033[2J\033[3J'
+    fi
+}
+
+# Create the key's TOTP secret on the receiver, and show it once, as a QR code
+# and as text, to add to an authenticator app. Then clear the screen: anyone
+# who sees it, or photographs it, can generate the key's codes.
 register_key() {
-    local uri secret
+    local uri secret choice
     if ! uri="$(python3 "$RECEIVER_PROGRAM" add-key "$RECEIVER_DIR" "$SEED_NAME" "$RECEIVER_PORT")"; then
         die "cannot register the key with the receiver"
     fi
+    PENDING_KEY="$SEED_NAME"
     secret="${uri#*secret=}"
     secret="${secret%%&*}"
     info ""
-    info "Scan this QR code with your authenticator app:"
+    info "Scan this QR code with your authenticator app. It is shown only once,"
+    info "and anyone who sees or photographs it can approve machines with this key."
+    info ""
     qrencode -t ANSIUTF8 -m 2 "$uri"
+    info ""
     info "Or add it by hand: account nexus-seed: $SEED_NAME, secret $secret (TOTP, 6 digits, 30 s)."
+    info ""
+    while :; do
+        printf 'Is it in your app? The screen is then cleared. [y = yes, q = quit] '
+        read -r choice || choice="q"
+        case "$choice" in
+            y | Y | yes | Yes | YES)
+                break
+                ;;
+            q | Q)
+                exit 1
+                ;;
+        esac
+    done
+    PENDING_KEY=""
+    hide_screen
 }
 
 # Run the receiver in the foreground, until Ctrl-C.
 run_receiver() {
     info ""
     info "Boot a machine on the key, then type the code shown by your app."
+    info "To check a key meanwhile, run '$SCRIPT_NAME verify' in another terminal."
     if [ "$(uname -s)" = "Darwin" ]; then
         info "macOS may ask whether python3 may accept incoming connections: allow it."
     fi
+    info ""
     # Ctrl-C stops the receiver, not this script's cleanup.
     trap - INT TERM
     python3 "$RECEIVER_PROGRAM" serve "$RECEIVER_DIR" "$RECEIVER_ADDRESS" "$CONTROLLER_DIR" || true
@@ -1411,8 +1450,7 @@ cmd_create() {
     mkdir -p "$CHECKSUMS_DIR"
     printf '%s %s\n' "$ISO_SHA256" "$size" >"$CHECKSUMS_DIR/$SEED_NAME"
 
-    info ""
-    info "Key name: $SEED_NAME. Write it on the key."
+    info "Key $SEED_NAME is ready and registered. Write its name on the key."
 
     run_receiver
 }
