@@ -8,7 +8,7 @@ To create a key:
 |---|---|---|
 | macOS (Intel or Apple Silicon) with Homebrew | yes | yes |
 | Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes | `apt-get` (Debian), `pacman` (Manjaro) |
-| Windows, through WSL ([see below](#windows-wsl)) | yes | yes |
+| Windows, through WSL ([see below](#windows-wsl)) | yes | partly: creating a key, not approving a machine |
 | Windows, in Git Bash, PowerShell or the command prompt | no | |
 
 Machines booted with the seed: x86_64, BIOS or UEFI. Tested on a physical machine (UEFI) and in a virtual machine (BIOS and UEFI).
@@ -28,6 +28,13 @@ On Windows, run `nexus-seed` in [WSL](https://learn.microsoft.com/windows/wsl/in
 Clone it into your Linux home folder (`~`), not into a Windows folder such as `/mnt/c/...`: scripts may not run correctly there.
 
 WSL does not see the USB keys plugged into Windows, so `nexus-seed` cannot write or check them from WSL. It builds the seed's ISO, shows its path as seen from Windows, and waits while you write it to the key with a Windows tool such as [balenaEtcher](https://etcher.balena.io) or [Rufus](https://rufus.ie) (in DD mode).
+
+By default, machines cannot reach a receiver running in WSL 2, which is behind its own network address translation. It should work as follows, but this has not been tested yet:
+
+1. Use WSL's [mirrored networking mode](https://learn.microsoft.com/windows/wsl/networking#mirrored-mode-networking), which requires Windows 11 22H2 or later.
+2. Allow inbound connections in the Hyper-V firewall, as described on the same page, for the [receiver's ports](#on-site).
+
+Do this before creating keys: they hold the receiver's address.
 
 ## Dependencies
 
@@ -54,7 +61,7 @@ The Alpine Linux base image, about 400 MB, and the seed's packages, about 7 MB, 
 ## On site
 
 - Console access to each machine: screen and keyboard, or a BMC virtual console. It is usually needed anyway to choose the USB key at boot.
+- Secure Boot disabled on each machine, in its firmware setup: it refuses to boot the seed. You can enable it again afterwards, if the system you install supports it.
 - An authenticator app supporting TOTP codes.
 - A network with DHCP, from which the computer that created the keys can be reached: it runs the receiver. Internet access, if your tool installs packages.
-
-The receiver must be reachable from the machines' network. In WSL 2, it is not by default: WSL 2 runs behind its own network address translation.
+- On the computer that runs the receiver, a firewall that accepts inbound TCP connections on ports 49152 to 65535, or only on your keys' ports, which the receiver shows when it starts. It must also be able to reach the machines over SSH (port 22). For WSL, [see above](#windows-wsl).

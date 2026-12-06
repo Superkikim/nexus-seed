@@ -2,7 +2,7 @@
 
 Schema version 1.
 
-When the operator types the code, the seed sends this request to the receiver. It contains no secret apart from the one-time code.
+When the operator types the code, the seed sends this request to the receiver. It contains no secret apart from the time-limited code.
 
 ## Request
 
