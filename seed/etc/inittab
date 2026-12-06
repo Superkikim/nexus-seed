@@ -1,0 +1,13 @@
+# /etc/inittab of the seed.
+#
+# The console shows the approval prompt, never a login. When the prompt
+# exits, init starts it again: no shell is ever offered.
+
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+
+tty1::respawn:/usr/sbin/nexus-seed-prompt
+
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown

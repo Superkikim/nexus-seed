@@ -1,8 +1,0 @@
-{
-  "name": "nexus-seed",
-  "version": "0.1.0",
-  "description": "Build headless, hardened OS install images in one command.",
-  "license": "MIT",
-  "author": "Superkikim",
-  "repository": "https://github.com/Superkikim/nexus-seed"
-}

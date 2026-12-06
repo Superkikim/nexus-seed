@@ -1,22 +1,30 @@
 # nexus-seed
 
-Build headless, hardened OS install images in one command. Pick a release, inject your SSH key, boot any machine straight onto your LAN. Debian-based distributions first.
+A hardened, bootable Alpine Linux USB seed that brings bare-metal machines under the control of your automation tool.
 
-> **Status:** early stage. The goals below describe what the project is meant to do; no build tooling is available yet.
+> **Status:** 0.1.0, the first version. `nexus-seed create` writes a seed to a USB key and starts the receiver, which checks the codes typed on the machines. Approved machines accept SSH connections from the controller. Tested platforms are listed in [installation](docs/installation.md#supported-platforms).
 
-## Goals
+## How it works
 
-- **One command:** build a ready-to-boot install image without manual steps.
-- **Headless:** no screen or keyboard needed on the target machine.
-- **Hardened:** secure defaults from the first boot.
-- **Your SSH key:** injected at build time, so you can log in right away.
-- **LAN-ready:** the machine boots straight onto your network.
-- **Debian-based first:** other distributions may follow.
+1. `nexus-seed create` prepares a USB key from the official Alpine Linux image.
+2. You boot a machine on it. The seed asks for a code from your authenticator app.
+3. Once the code is approved, the seed accepts SSH connections from your controller only.
+4. Your tool (Ansible, OpenTofu, a Python script) takes over.
+
+The USB key holds no secret: lost or copied, it is useless without your authenticator.
 
 ## Documentation
 
-- [Development workflow](docs/development.md)
+| Page | Content |
+|---|---|
+| [Installation](docs/installation.md) | Requirements, supported platforms, dependencies |
+| [Usage](docs/usage.md) | Commands and the operator workflow |
+| [Design](docs/design.md) | How the seed works, step by step |
+| [Security](docs/security.md) | What is protected, and the remaining risks |
+| [Approval protocol](docs/approval.md) | Request format, to write your own receiver |
+| [Development](docs/development.md) | Branches, versions, releases |
+| [Glossary](docs/glossary.md) | Seed, receiver, controller and other terms |
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © Akim Sissaoui

@@ -1,0 +1,58 @@
+#!/usr/sbin/nft -f
+#
+# Firewall of the seed before approval, loaded before the network comes up.
+# Inbound: nothing but replies and what the network itself needs.
+# Outbound: DHCP, DNS, NTP, and the receiver only.
+
+flush ruleset
+
+# RECEIVER_ADDRESS and RECEIVER_PORT, written by nexus-seed create.
+include "/etc/nexus-seed/receiver.nft"
+
+table inet filter {
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        iifname "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+
+        # DHCP replies, which may come before the request is tracked.
+        udp sport 67 udp dport 68 accept
+        udp sport 547 udp dport 546 accept
+
+        # ICMP needed for the network to work. No ping.
+        icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
+        icmpv6 type {
+            destination-unreachable, packet-too-big, time-exceeded,
+            parameter-problem, nd-router-advert, nd-neighbor-solicit,
+            nd-neighbor-advert
+        } accept
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+
+    chain output {
+        type filter hook output priority filter; policy drop;
+
+        oifname "lo" accept
+        ct state established,related accept
+
+        # DHCP, DNS, NTP.
+        udp dport { 67, 547 } accept
+        udp dport 53 accept
+        tcp dport 53 accept
+        udp dport 123 accept
+
+        # The approval request, to the receiver only.
+        ip daddr $RECEIVER_ADDRESS tcp dport $RECEIVER_PORT accept
+
+        # IPv6 neighbour discovery.
+        icmpv6 type {
+            nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert,
+            mld2-listener-report
+        } accept
+    }
+}

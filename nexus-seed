@@ -1,0 +1,1672 @@
+#!/usr/bin/env bash
+#
+# nexus-seed: create a USB seed that boots a bare-metal machine into a
+# hardened Alpine Linux live system, approved on site with an
+# authenticator code.
+#
+# Author:      Akim Sissaoui
+# Repository:  https://github.com/Superkikim/nexus-seed
+# License:     MIT, see LICENSE
+#
+# Usage:       ./nexus-seed --help
+# Design:      docs/design.md
+#
+# Written for Bash 3.2, the default on macOS: no associative arrays,
+# no `mapfile`, no `${var,,}`.
+
+set -Eeuo pipefail
+
+# Version of nexus-seed: update it for each release (docs/development.md).
+readonly VERSION="0.1.0"
+readonly REPOSITORY="https://github.com/Superkikim/nexus-seed"
+
+SCRIPT_NAME="${0##*/}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_NAME SCRIPT_DIR
+
+# Commands needed to create a seed, as found in PATH.
+readonly DEPENDENCIES="curl gpg openssl python3 qrencode ssh-keygen xorriso"
+
+# Official Alpine Linux image used as the base of every seed: the latest
+# stable "standard" image, for x86_64. latest-releases.yaml lists the
+# current images of the release folder.
+readonly ALPINE_RELEASES_URL="https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64"
+readonly ALPINE_ISO_PATTERN='alpine-standard-[0-9.]+-x86_64\.iso'
+
+# Key of Alpine's lead developer, which signs each image (.asc file).
+# The public key is shipped in the repository; its fingerprint is pinned
+# here, so a replaced key file is detected.
+# Source: https://alpinelinux.org/downloads/
+readonly ALPINE_KEY_FILE="$SCRIPT_DIR/keys/alpine-ncopa.asc"
+readonly ALPINE_KEY_FINGERPRINT="0482D84022F52DF1C4E7CD43293ACD0907D9495A"
+
+# Alpine package repositories, for the packages added to the seed. Alpine
+# checks their signature at boot.
+readonly ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine"
+readonly ALPINE_REPOSITORIES="main community"
+
+# Packages installed in the seed at boot, from the key itself: the seed
+# needs no network to install them. Their dependencies are added
+# automatically.
+readonly SEED_PACKAGES="alpine-base dhcpcd nftables openssh-server sudo wget"
+
+# Services of the seed, by OpenRC runlevel. Alpine's defaults, plus the
+# lockdown and the firewall before the network.
+readonly SERVICES_SYSINIT="devfs dmesg mdev hwdrivers modloop"
+readonly SERVICES_BOOT="modules sysctl hostname bootmisc syslog acpid nexus-seed nftables"
+readonly SERVICES_DEFAULT="dhcpcd"
+readonly SERVICES_SHUTDOWN="mount-ro killprocs"
+
+# Files added to the seed, laid out as in its file system.
+readonly SEED_FILES_DIR="$SCRIPT_DIR/seed"
+
+# Key names: 6 characters, without 0, 1, I, L and O, easily confused.
+readonly NAME_ALPHABET="23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+readonly NAME_LENGTH=6
+
+# Everything local is kept under local_resources/, ignored by Git.
+# Downloaded images and packages are kept in a folder of their own and
+# reused: old ones are deleted from it automatically.
+readonly CACHE_DIR="$SCRIPT_DIR/local_resources/cache"
+readonly SEEDS_DIR="$SCRIPT_DIR/local_resources/seeds"
+
+# Checksum and size of what was written to each key, one file per key, so the
+# key can be checked later with verify.
+readonly CHECKSUMS_DIR="$SCRIPT_DIR/local_resources/checksums"
+
+# The receiver runs on the computer that creates the keys. Its data (HTTPS
+# certificate, key secrets, approved machines) stays in local_resources/.
+readonly RECEIVER_PROGRAM="$SCRIPT_DIR/receiver/nexus-seed-receiver"
+readonly RECEIVER_DIR="$SCRIPT_DIR/local_resources/receiver"
+readonly CONTROLLER_DIR="$SCRIPT_DIR/local_resources/controller"
+
+# Temporary folder of the current run, removed on exit.
+WORK_DIR=""
+
+# Temporary GnuPG home holding the Alpine signing key, set by load_signing_key.
+GNUPG_DIR=""
+
+# Path of the verified Alpine image, set by fetch_base_image.
+BASE_ISO=""
+
+# Name of the key being created, set by cmd_create.
+SEED_NAME=""
+
+# Repositories of packages added to the ISO, set by fetch_packages.
+PACKAGES_DIR=""
+
+# Alpine release branch of the base image, for example v3.25, set by
+# fetch_packages.
+ALPINE_BRANCH=""
+
+# ISO left for the user to write to a key, removed on exit; set by
+# wait_for_manual_write.
+MANUAL_ISO=""
+
+# SHA-256 checksum of the ISO being written, set by cmd_create.
+ISO_SHA256=""
+
+# Key whose QR code is on screen, not yet confirmed as scanned: on exit, the
+# screen is cleared and the key removed from the receiver. Set by register_key.
+PENDING_KEY=""
+
+# USB key chosen by the user, set by choose_usb_key: device (empty when the
+# user writes the key themselves) and description.
+KEY_DEVICE=""
+KEY_DESCRIPTION=""
+
+# IPv4 address at which seeds reach the receiver, set by set_receiver_address.
+RECEIVER_ADDRESS=""
+
+# Port of the receiver for the key being created, picked at random for each
+# key: the receiver only accepts a key's requests on its port.
+RECEIVER_PORT=""
+
+# --------------------------------------------------------------------------
+# Output and errors
+# --------------------------------------------------------------------------
+
+# Print a message on standard output.
+info() {
+    printf '%s\n' "$*"
+}
+
+# Print an error message and exit with status 1.
+die() {
+    printf '%s: error: %s\n' "$SCRIPT_NAME" "$*" >&2
+    exit 1
+}
+
+# Print a usage error and exit with status 2.
+usage_error() {
+    printf '%s: %s\n' "$SCRIPT_NAME" "$*" >&2
+    printf "Run '%s --help' for usage.\n" "$SCRIPT_NAME" >&2
+    exit 2
+}
+
+# Report a command that failed unexpectedly, with its line number.
+on_error() {
+    printf '%s: unexpected error (exit status %s) at line %s: %s\n' \
+        "$SCRIPT_NAME" "$1" "$2" "$3" >&2
+}
+trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
+
+# Remove the temporary folder, whatever the outcome.
+cleanup() {
+    if [ -n "$PENDING_KEY" ]; then
+        hide_screen
+        rm -f "$RECEIVER_DIR/keys/$PENDING_KEY.json"
+        printf '%s: key %s is not registered: create a new key.\n' "$SCRIPT_NAME" "$PENDING_KEY" >&2
+    fi
+    if [ -n "$WORK_DIR" ]; then
+        rm -rf "$WORK_DIR"
+    fi
+    if [ -n "$MANUAL_ISO" ]; then
+        rm -f "$MANUAL_ISO"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# --------------------------------------------------------------------------
+# Help and version
+# --------------------------------------------------------------------------
+
+usage() {
+    cat <<EOF
+Usage: $SCRIPT_NAME <command> [options]
+
+Create a USB seed that boots a bare-metal machine into a hardened
+Alpine Linux live system, approved on site with an authenticator code.
+
+Commands:
+  create         Create a seed USB key, then start the receiver
+  receiver       Start the receiver, for the keys already created
+  remove         Remove keys from the receiver: machines booted with them
+                 are refused
+  verify         Check that a key was not modified since it was written
+
+Options:
+  -h, --help     Show this help
+  -V, --version  Show the version
+
+Run '$SCRIPT_NAME <command> --help' for help on a command.
+
+Documentation and issues: $REPOSITORY
+EOF
+}
+
+usage_create() {
+    cat <<EOF
+Usage: $SCRIPT_NAME create [options]
+
+Create a seed USB key, then start the receiver on this computer, which
+checks the codes typed on the machines booted with the key.
+
+  1. Check the dependencies ($DEPENDENCIES). Missing ones can be
+     installed after a single confirmation, with the system's package
+     manager (brew, apt-get, dnf, pacman or zypper).
+  2. Download the latest Alpine Linux "standard" image, verify its
+     signature, and keep it in local_resources/cache/ for the next runs.
+  3. Generate the key's unique name.
+  4. Download the packages added to the seed, with their dependencies.
+  5. Build the seed's ISO, with the receiver's address and certificate.
+  6. Write it to a USB key you choose and confirm, then read it back to
+     check it. Internal disks are never offered. You can instead write the
+     ISO yourself, with a tool such as balenaEtcher (always in WSL, which
+     does not see USB keys): it waits until you say the key is written.
+  7. Create the key's TOTP secret and show it as a QR code, to scan with
+     an authenticator app. It is shown only once: once you confirm it is
+     scanned, the screen is cleared.
+  8. Start the receiver, until Ctrl-C. For each approved machine, it
+     shows its description and the command to connect to it over SSH.
+
+The controller's SSH key is created once, in local_resources/controller/.
+
+Options:
+  --receiver ADDRESS  IPv4 address at which machines reach this computer
+                      (default: detected)
+  -h, --help          Show this help
+EOF
+}
+
+usage_receiver() {
+    cat <<EOF
+Usage: $SCRIPT_NAME receiver [options]
+
+Start the receiver on this computer, until Ctrl-C. It checks the codes
+typed on the machines booted with the keys already created here, each on
+its own port. Approved machines are saved in local_resources/receiver/machines/.
+
+Options:
+  -h, --help     Show this help
+EOF
+}
+
+usage_remove() {
+    cat <<EOF
+Usage: $SCRIPT_NAME remove [options]
+
+List the keys created on this computer, and remove the ones you choose
+from the receiver, with their TOTP secrets and checksums. Machines booted with a removed
+key are refused, even by a receiver already running.
+
+Options:
+  -h, --help     Show this help
+EOF
+}
+
+usage_verify() {
+    cat <<EOF
+Usage: $SCRIPT_NAME verify [options]
+
+Check that a USB key created on this computer was not modified since it was
+written: read it back and compare it with the checksum recorded when it was
+created. Do it before reusing a key that left your hands.
+
+Options:
+  -h, --help     Show this help
+EOF
+}
+
+# Print the version.
+version() {
+    printf '%s %s\n' "$SCRIPT_NAME" "$VERSION"
+}
+
+# --------------------------------------------------------------------------
+# Dependencies
+# --------------------------------------------------------------------------
+
+# Print the missing dependencies, separated by spaces (empty if none).
+missing_dependencies() {
+    local dependency
+    local missing=""
+    for dependency in $DEPENDENCIES; do
+        if ! command -v "$dependency" >/dev/null 2>&1; then
+            missing="$missing $dependency"
+        fi
+    done
+    printf '%s\n' "${missing# }"
+}
+
+# Print the first supported package manager found, or nothing if none.
+# Never fails: the ERR trap would otherwise fire inside $(...).
+detect_package_manager() {
+    local candidates=""
+    local manager
+    case "$(uname -s)" in
+        Darwin) candidates="brew" ;;
+        Linux)  candidates="apt-get dnf pacman zypper" ;;
+    esac
+    for manager in $candidates; do
+        if command -v "$manager" >/dev/null 2>&1; then
+            printf '%s\n' "$manager"
+            return 0
+        fi
+    done
+}
+
+# Print the package providing a dependency for a package manager.
+# Arguments: manager, dependency.
+package_name() {
+    case "$1:$2" in
+        pacman:xorriso) printf 'libisoburn\n' ;;  # Arch ships xorriso in libisoburn
+        pacman:python3) printf 'python\n' ;;
+        dnf:gpg)        printf 'gnupg2\n' ;;
+        zypper:gpg)     printf 'gpg2\n' ;;
+        apt-get:ssh-keygen) printf 'openssh-client\n' ;;
+        dnf:ssh-keygen | zypper:ssh-keygen) printf 'openssh-clients\n' ;;
+        *:ssh-keygen)   printf 'openssh\n' ;;
+        *:gpg)          printf 'gnupg\n' ;;
+        *)              printf '%s\n' "$2" ;;
+    esac
+}
+
+# Print the packages providing a list of dependencies.
+# Arguments: manager, dependencies separated by spaces.
+package_names() {
+    local dependency
+    local packages=""
+    for dependency in $2; do
+        packages="$packages $(package_name "$1" "$dependency")"
+    done
+    printf '%s\n' "${packages# }"
+}
+
+# Succeed when running in WSL (Windows Subsystem for Linux), which does not
+# see the USB keys plugged into Windows.
+in_wsl() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null
+}
+
+# Run a command as root: directly when already root, through sudo otherwise.
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
+# Install packages without any prompt from the package manager.
+# Arguments: manager, packages.
+install_packages() {
+    local manager="$1"
+    shift
+    case "$manager" in
+        brew)
+            brew install "$@"
+            ;;
+        apt-get)
+            as_root apt-get update -q &&
+                as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$@"
+            ;;
+        dnf)
+            as_root dnf install -y "$@"
+            ;;
+        pacman)
+            as_root pacman -S --needed --noconfirm "$@"
+            ;;
+        zypper)
+            as_root zypper --non-interactive install "$@"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# Exit with an error explaining how to install the dependencies manually.
+# Arguments: reason, missing dependencies, package manager (may be empty).
+fail_dependencies() {
+    local reason="$1"
+    local missing="$2"
+    local manager="$3"
+    printf '%s: error: %s.\n' "$SCRIPT_NAME" "$reason" >&2
+    printf 'Missing: %s\n' "$missing" >&2
+    if [ -n "$manager" ]; then
+        printf 'Install them yourself, for example:\n  %s install %s\n' \
+            "$manager" "$(package_names "$manager" "$missing")" >&2
+    else
+        printf 'Install them with your package manager.\n' >&2
+        printf 'On Arch-based systems, xorriso is provided by libisoburn.\n' >&2
+    fi
+    printf "Then run '%s' again.\n" "$SCRIPT_NAME" >&2
+    exit 1
+}
+
+# Make sure every dependency is installed, offering to install missing ones
+# after a single confirmation. Exits on refusal or failure.
+ensure_dependencies() {
+    local missing manager packages answer
+    local sudo_note=""
+
+    missing="$(missing_dependencies)"
+    if [ -z "$missing" ]; then
+        return 0
+    fi
+
+    manager="$(detect_package_manager)"
+    if [ -z "$manager" ]; then
+        fail_dependencies "no supported package manager found" "$missing" ""
+    fi
+    if [ "$manager" = "brew" ] && [ "$(id -u)" -eq 0 ]; then
+        fail_dependencies "Homebrew cannot be run as root" "$missing" "$manager"
+    fi
+    if [ "$manager" != "brew" ] && [ "$(id -u)" -ne 0 ]; then
+        if ! command -v sudo >/dev/null 2>&1; then
+            fail_dependencies "sudo is not available" "$missing" "$manager"
+        fi
+        sudo_note=" (requires sudo)"
+    fi
+    if [ ! -t 0 ]; then
+        fail_dependencies "cannot ask for confirmation: not an interactive terminal" \
+            "$missing" "$manager"
+    fi
+
+    packages="$(package_names "$manager" "$missing")"
+    printf 'Missing: %s. Install them with %s%s? [y/N] ' "$missing" "$manager" "$sudo_note"
+    read -r answer || answer=""
+    case "$answer" in
+        y | Y | yes | Yes | YES) ;;
+        *) fail_dependencies "installation declined" "$missing" "$manager" ;;
+    esac
+
+    # Word splitting of $packages is intended: one argument per package.
+    # shellcheck disable=SC2086
+    if ! install_packages "$manager" $packages; then
+        fail_dependencies "installation failed" "$missing" "$manager"
+    fi
+
+    missing="$(missing_dependencies)"
+    if [ -n "$missing" ]; then
+        fail_dependencies "still missing after installation" "$missing" "$manager"
+    fi
+    info "Dependencies installed."
+}
+
+# --------------------------------------------------------------------------
+# Base image
+# --------------------------------------------------------------------------
+
+# Download over HTTPS only, following redirections, failing on HTTP errors.
+# Arguments: curl options and URL.
+download() {
+    curl --fail --location --proto '=https' --proto-redir '=https' \
+        --tlsv1.2 --retry 3 "$@"
+}
+
+# Import the Alpine signing key into a temporary GnuPG home, so the user's
+# keyring is never touched, and check its fingerprint. Exits on failure,
+# before anything is downloaded or deleted. Sets GNUPG_DIR.
+load_signing_key() {
+    local fingerprints
+
+    GNUPG_DIR="$WORK_DIR/gnupg"
+    mkdir -m 700 "$GNUPG_DIR"
+    if ! gpg --homedir "$GNUPG_DIR" --batch --quiet --import "$ALPINE_KEY_FILE" 2>/dev/null; then
+        die "cannot read the Alpine signing key: $ALPINE_KEY_FILE"
+    fi
+    fingerprints="$(gpg --homedir "$GNUPG_DIR" --batch --with-colons --fingerprint 2>/dev/null || true)"
+    if ! grep -q "^fpr:::::::::$ALPINE_KEY_FINGERPRINT:\$" <<<"$fingerprints"; then
+        die "$ALPINE_KEY_FILE is not the Alpine signing key (expected fingerprint $ALPINE_KEY_FINGERPRINT). Restore it from the repository."
+    fi
+}
+
+# Succeed if a file is signed by the Alpine signing key.
+# Arguments: file, detached signature.
+signature_is_valid() {
+    local status
+
+    status="$(gpg --homedir "$GNUPG_DIR" --batch --status-fd 1 \
+        --verify "$2" "$1" 2>/dev/null || true)"
+
+    # GOODSIG: valid signature from a key that is neither expired nor revoked.
+    # VALIDSIG ends with the primary key fingerprint, compared to the pinned one.
+    grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" &&
+        grep -q "^\\[GNUPG:\\] VALIDSIG .* $ALPINE_KEY_FINGERPRINT\$" <<<"$status"
+}
+
+# Download the latest Alpine image into the cache, or reuse the cached copy,
+# and verify its signature. Sets BASE_ISO.
+fetch_base_image() {
+    local releases="$WORK_DIR/latest-releases.yaml"
+    local line count name iso part signature old
+
+    load_signing_key
+
+    info "Checking the latest Alpine Linux image..."
+    if ! download --silent --show-error -o "$releases" "$ALPINE_RELEASES_URL/latest-releases.yaml"; then
+        die "cannot download the list of Alpine images from $ALPINE_RELEASES_URL"
+    fi
+
+    # The list is not signed: it only gives the file name, constrained by the
+    # pattern. The image itself is checked against its signature below.
+    line="$(grep -E "^ *file: $ALPINE_ISO_PATTERN\$" "$releases" || true)"
+    count="$(printf '%s' "$line" | grep -c '' || true)"
+    if [ "$count" -ne 1 ]; then
+        die "cannot find a single Alpine standard image in $ALPINE_RELEASES_URL"
+    fi
+    name="${line##* }"
+
+    signature="$WORK_DIR/$name.asc"
+    if ! download --silent --show-error -o "$signature" "$ALPINE_RELEASES_URL/$name.asc"; then
+        die "cannot download the signature of $name"
+    fi
+
+    mkdir -p "$CACHE_DIR"
+    iso="$CACHE_DIR/$name"
+    part="$iso.part"
+
+    if [ -f "$iso" ]; then
+        info "Verifying the cached image $name..."
+        if signature_is_valid "$iso" "$signature"; then
+            BASE_ISO="$iso"
+            info "Alpine Linux image ready: $iso"
+            return 0
+        fi
+        info "The cached image does not match its signature: downloading it again."
+        rm -f "$iso"
+    fi
+
+    info "Downloading $name (about 400 MB). If interrupted, run the command again to resume."
+    if ! download --continue-at - --progress-bar -o "$part" "$ALPINE_RELEASES_URL/$name"; then
+        # An already complete file cannot be resumed: check it before giving up.
+        if [ ! -f "$part" ] || ! signature_is_valid "$part" "$signature"; then
+            die "the download of $name failed. Run the command again to resume it."
+        fi
+    fi
+
+    info "Verifying $name..."
+    if ! signature_is_valid "$part" "$signature"; then
+        rm -f "$part"
+        die "the downloaded image is not signed by the Alpine signing key and was deleted. Run the command again."
+    fi
+    mv "$part" "$iso"
+
+    # Older images, complete or partial, are no longer needed.
+    for old in "$CACHE_DIR"/alpine-standard-*-x86_64.iso "$CACHE_DIR"/alpine-standard-*-x86_64.iso.part; do
+        if [ "$old" != "$iso" ] && [ -f "$old" ]; then
+            rm -f "$old"
+        fi
+    done
+
+    BASE_ISO="$iso"
+    info "Alpine Linux image ready: $iso"
+}
+
+# --------------------------------------------------------------------------
+# Key name
+# --------------------------------------------------------------------------
+
+# Print a random key name, for example K7MQ2X.
+generate_name() {
+    local alphabet_size="${#NAME_ALPHABET}"
+    # Random bytes from this value up are skipped, so that every character
+    # is equally likely: it is the largest multiple of the alphabet size.
+    local limit=$((256 - 256 % alphabet_size))
+    local name="" byte
+
+    for byte in $(od -An -tu1 -N 64 /dev/urandom); do
+        if [ "$byte" -lt "$limit" ]; then
+            name="$name${NAME_ALPHABET:$((byte % alphabet_size)):1}"
+            if [ "${#name}" -eq "$NAME_LENGTH" ]; then
+                break
+            fi
+        fi
+    done
+    printf '%s\n' "$name"
+}
+
+# --------------------------------------------------------------------------
+# Packages
+# --------------------------------------------------------------------------
+
+# Print the size of a file in bytes.
+file_size() {
+    wc -c <"$1" | tr -d ' '
+}
+
+# Resolve packages and all their dependencies from Alpine package indexes
+# (APKINDEX). Like apk: a name is provided by the package of that name, else
+# by a provider already selected, else by the provider with the highest
+# priority; packages whose install_if conditions are all met are added.
+# Usage: awk -v roots="pkg ..." "$RESOLVE_PACKAGES" repo=main INDEX repo=community INDEX
+# Prints one line per package: repository name version size.
+readonly RESOLVE_PACKAGES='
+BEGIN { RS = ""; FS = "\n" }
+
+function base(token) {
+    sub(/[<>=~].*/, "", token)
+    return token
+}
+
+{
+    name = ""; version = ""; size = ""; deps = ""; provides = ""; when = ""; priority = 0
+    for (i = 1; i <= NF; i++) {
+        field = substr($i, 1, 2); value = substr($i, 3)
+        if (field == "P:") name = value
+        else if (field == "V:") version = value
+        else if (field == "S:") size = value
+        else if (field == "D:") deps = value
+        else if (field == "p:") provides = value
+        else if (field == "i:") when = value
+        else if (field == "k:") priority = value + 0
+    }
+    if (name == "" || name in pkg_version) next
+    pkg_repo[name] = repo; pkg_version[name] = version; pkg_size[name] = size
+    pkg_deps[name] = deps; pkg_provides[name] = provides; pkg_priority[name] = priority
+    if (when != "") pkg_when[name] = when
+    count = split(provides, tokens, " ")
+    for (i = 1; i <= count; i++) {
+        token = base(tokens[i])
+        providers[token] = providers[token] " " name
+    }
+}
+
+function provider(token,    list, count, i, best) {
+    if (token in pkg_version) return token
+    if (!(token in providers)) return ""
+    count = split(providers[token], list, " ")
+    best = ""
+    for (i = 1; i <= count; i++) {
+        if (list[i] in selected) return list[i]
+        if (best == "" || pkg_priority[list[i]] > pkg_priority[best]) best = list[i]
+    }
+    return best
+}
+
+function select(name,    count, tokens, i) {
+    if (name in selected) return
+    selected[name] = 1
+    queue[++queue_end] = name
+    available[name] = 1
+    count = split(pkg_provides[name], tokens, " ")
+    for (i = 1; i <= count; i++) available[base(tokens[i])] = 1
+}
+
+function resolve_queue(    name, count, deps, i, token, chosen) {
+    while (queue_start < queue_end) {
+        name = queue[++queue_start]
+        count = split(pkg_deps[name], deps, " ")
+        for (i = 1; i <= count; i++) {
+            if (deps[i] ~ /^!/) continue
+            token = base(deps[i])
+            chosen = provider(token)
+            if (chosen == "") { missing = missing " " token; continue }
+            select(chosen)
+        }
+    }
+}
+
+END {
+    count = split(roots, list, " ")
+    for (i = 1; i <= count; i++) {
+        chosen = provider(list[i])
+        if (chosen == "") missing = missing " " list[i]
+        else select(chosen)
+    }
+    do {
+        resolve_queue()
+        added = 0
+        for (name in pkg_when) {
+            if (name in selected) continue
+            n = split(pkg_when[name], conditions, " ")
+            met = 1
+            for (j = 1; j <= n; j++) if (!(base(conditions[j]) in available)) { met = 0; break }
+            if (met) { select(name); added = 1 }
+        }
+    } while (added)
+    if (missing != "") {
+        print "missing:" missing > "/dev/stderr"
+        exit 1
+    }
+    for (name in selected) print pkg_repo[name], name, pkg_version[name], pkg_size[name]
+}
+'
+
+# Download the packages added to the seed, with all their dependencies, and
+# lay them out as boot repositories for the ISO: Alpine installs packages
+# from them at boot, and checks them against the signed indexes. Packages
+# are kept in the cache and reused. Sets PACKAGES_DIR.
+fetch_packages() {
+    local cache list repo name version size file cached
+    local count=0 total=0 keep="|"
+    local resolver_args=()
+
+    # The repositories of the base image's release, for example v3.25.
+    ALPINE_BRANCH="${BASE_ISO##*/alpine-standard-}"
+    ALPINE_BRANCH="v${ALPINE_BRANCH%.*-x86_64.iso}"
+    cache="$CACHE_DIR/packages/$ALPINE_BRANCH"
+    PACKAGES_DIR="$WORK_DIR/packages"
+    list="$WORK_DIR/packages.list"
+
+    info "Resolving the packages of the seed: $SEED_PACKAGES..."
+    for repo in $ALPINE_REPOSITORIES; do
+        mkdir -p "$PACKAGES_DIR/$repo/x86_64"
+        if ! download --silent --show-error -o "$PACKAGES_DIR/$repo/x86_64/APKINDEX.tar.gz" \
+            "$ALPINE_MIRROR/$ALPINE_BRANCH/$repo/x86_64/APKINDEX.tar.gz"; then
+            die "cannot download the index of the Alpine $repo repository"
+        fi
+        if ! tar -xzOf "$PACKAGES_DIR/$repo/x86_64/APKINDEX.tar.gz" APKINDEX \
+            >"$WORK_DIR/APKINDEX.$repo" 2>/dev/null; then
+            die "cannot read the index of the Alpine $repo repository"
+        fi
+        # Alpine looks for this file to find repositories on the boot media.
+        : >"$PACKAGES_DIR/$repo/.boot_repository"
+        resolver_args+=("repo=$repo" "$WORK_DIR/APKINDEX.$repo")
+    done
+    if ! awk -v roots="$SEED_PACKAGES" "$RESOLVE_PACKAGES" "${resolver_args[@]}" >"$list"; then
+        die "cannot resolve the packages of the seed"
+    fi
+
+    while read -r repo name version size; do
+        file="$name-$version.apk"
+        cached="$cache/$repo/$file"
+        if [ ! -f "$cached" ] || [ "$(file_size "$cached")" != "$size" ]; then
+            mkdir -p "$cache/$repo"
+            if ! download --silent --show-error -o "$cached.part" \
+                "$ALPINE_MIRROR/$ALPINE_BRANCH/$repo/x86_64/$file"; then
+                die "cannot download the package $file"
+            fi
+            if [ "$(file_size "$cached.part")" != "$size" ]; then
+                rm -f "$cached.part"
+                die "the package $file does not have the size given by the index. Run the command again."
+            fi
+            mv "$cached.part" "$cached"
+        fi
+        cp "$cached" "$PACKAGES_DIR/$repo/x86_64/$file"
+        keep="$keep$repo/$file|"
+        count=$((count + 1))
+        total=$((total + size))
+    done <"$list"
+
+    # Packages no longer needed, and other releases, are deleted.
+    for cached in "$cache"/*/*.apk "$cache"/*/*.apk.part; do
+        if [ -f "$cached" ]; then
+            case "$keep" in
+                *"|${cached#"$cache"/}|"*) ;;
+                *) rm -f "$cached" ;;
+            esac
+        fi
+    done
+    for cached in "$CACHE_DIR"/packages/*; do
+        if [ -d "$cached" ] && [ "$cached" != "$cache" ]; then
+            rm -rf "$cached"
+        fi
+    done
+
+    info "Packages ready: $count packages, $((total / 1048576)) MB."
+}
+
+# --------------------------------------------------------------------------
+# Seed image
+# --------------------------------------------------------------------------
+
+# Add services to an OpenRC runlevel of the overlay.
+# Arguments: overlay folder, runlevel, services.
+add_services() {
+    local service
+    mkdir -p "$1/etc/runlevels/$2"
+    for service in $3; do
+        ln -s "/etc/init.d/$service" "$1/etc/runlevels/$2/$service"
+    done
+}
+
+# Build the overlay of the seed, an archive Alpine unpacks at boot (apkovl):
+# the files of seed/, the key's configuration, the packages to install and
+# the services to start. Arguments: archive to create.
+build_overlay() {
+    local stage="$WORK_DIR/overlay"
+    local file mode tar_options repo
+
+    umask 022
+    mkdir "$stage"
+
+    # Files of the seed, with fixed permissions: 755 for scripts, 644 for
+    # the others, whatever they are in this copy of the repository.
+    (cd "$SEED_FILES_DIR" && find . -type f) >"$WORK_DIR/seed-files"
+    while read -r file; do
+        file="${file#./}"
+        mode=644
+        if [ -x "$SEED_FILES_DIR/$file" ]; then
+            mode=755
+        fi
+        mkdir -p "$(dirname "$stage/$file")"
+        install -m "$mode" "$SEED_FILES_DIR/$file" "$stage/$file"
+    done <"$WORK_DIR/seed-files"
+
+    mkdir -p "$stage/etc/nexus-seed" "$stage/etc/apk"
+    cat >"$stage/etc/nexus-seed/seed.conf" <<EOF
+# Configuration of this key, written by nexus-seed create.
+SEED_NAME="$SEED_NAME"
+SEED_VERSION="$VERSION"
+RECEIVER_ADDRESS="$RECEIVER_ADDRESS"
+RECEIVER_PORT="$RECEIVER_PORT"
+EOF
+    cat >"$stage/etc/nexus-seed/receiver.nft" <<EOF
+# The receiver, for the firewall. Written by nexus-seed create.
+define RECEIVER_ADDRESS = $RECEIVER_ADDRESS
+define RECEIVER_PORT = $RECEIVER_PORT
+EOF
+    # The seed checks the receiver against this certificate.
+    install -m 644 "$RECEIVER_DIR/cert.pem" "$stage/etc/nexus-seed/receiver.pem"
+    # Alpine's online repositories, of the base image's release. The ones on
+    # the key only hold the seed's packages: after approval, the seed uses
+    # these instead, so your tool can install any package.
+    for repo in $ALPINE_REPOSITORIES; do
+        printf '%s/%s/%s\n' "$ALPINE_MIRROR" "$ALPINE_BRANCH" "$repo"
+    done >"$stage/etc/nexus-seed/repositories"
+    printf 'nexus-seed-%s\n' "$(tr '[:upper:]' '[:lower:]' <<<"$SEED_NAME")" >"$stage/etc/hostname"
+    printf '%s\n' $SEED_PACKAGES >"$stage/etc/apk/world"
+
+    add_services "$stage" sysinit "$SERVICES_SYSINIT"
+    add_services "$stage" boot "$SERVICES_BOOT"
+    add_services "$stage" default "$SERVICES_DEFAULT"
+    add_services "$stage" shutdown "$SERVICES_SHUTDOWN"
+
+    # Every file belongs to root in the archive. macOS tar (bsdtar) and GNU
+    # tar name these options differently; no macOS metadata is added.
+    if [[ "$(tar --version 2>/dev/null)" == *bsdtar* ]]; then
+        tar_options="--uid 0 --gid 0 --uname root --gname root --no-xattrs --no-mac-metadata"
+    else
+        tar_options="--owner=0 --group=0 --numeric-owner"
+    fi
+    # Only etc and usr are archived: an entry for the root folder itself
+    # would change the permissions of / on the seed.
+    # Word splitting of $tar_options is intended.
+    # shellcheck disable=SC2086
+    if ! COPYFILE_DISABLE=1 tar $tar_options --format=ustar -czf "$1" -C "$stage" etc usr; then
+        die "cannot create the overlay archive"
+    fi
+}
+
+# Build the seed's ISO: the base image, plus the overlay and the package
+# repositories. The overlay is packed in a second initramfs, loaded by the
+# boot loader with the first one, and the boot menus get an option that loads
+# it from there: an overlay left on a disk of the machine is never used.
+# Arguments: overlay archive, ISO to create.
+build_iso() {
+    local volume="NEXUS_$SEED_NAME"
+    local option="apkovl=/nexus-seed.apkovl.tar.gz"
+    local initrd="/boot/nexus-seed.img"
+    local boot="$WORK_DIR/boot"
+    local log="$WORK_DIR/xorriso.log"
+    local base_volume
+
+    mkdir "$boot"
+
+    # The second initramfs: a cpio archive (newc) holding the overlay only.
+    if ! python3 - "$1" "$boot/nexus-seed.img" <<'EOF' >"$log" 2>&1; then
+import sys
+source, target = sys.argv[1:]
+def entry(name, mode, data):
+    name = name.encode() + b"\0"
+    fields = (0, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name), 0)
+    header = b"070701" + b"".join(b"%08X" % f for f in fields)
+    pad = lambda n: b"\0" * (-n % 4)
+    return header + name + pad(len(header) + len(name)) + data + pad(len(data))
+data = open(source, "rb").read()
+open(target, "wb").write(entry("nexus-seed.apkovl.tar.gz", 0o100644, data)
+                         + entry("TRAILER!!!", 0, b""))
+EOF
+        cat "$log" >&2
+        die "cannot build the seed's initramfs"
+    fi
+    if ! xorriso -osirrox on -indev "$BASE_ISO" \
+        -extract /boot/grub/grub.cfg "$boot/grub.cfg.orig" \
+        -extract /boot/grub/efi.img "$boot/efi.img" \
+        -extract /boot/syslinux/syslinux.cfg "$boot/syslinux.cfg.orig" >"$log" 2>&1; then
+        cat "$log" >&2
+        die "cannot read the boot menus of the base image"
+    fi
+    chmod u+w "$boot/efi.img"
+
+    # In UEFI, Alpine's GRUB finds the ISO by its volume ID, written in the EFI
+    # image: replace it with the key's, padded to the same length.
+    base_volume="$(xorriso -indev "$BASE_ISO" -pvd_info 2>/dev/null |
+        sed -n "s/^Volume Id *: //p")"
+    if ! python3 - "$boot/efi.img" "$base_volume" "$volume" <<'EOF' >"$log" 2>&1; then
+import sys
+path, old, new = sys.argv[1:]
+old = ('--label "%s"' % old).encode()
+new = ('--label "%s"' % new).encode()
+data = open(path, "rb").read()
+if data.count(old) != 1 or len(new) > len(old):
+    sys.exit("volume ID not found once in the EFI image: %r" % old)
+open(path, "wb").write(data.replace(old, new.ljust(len(old))))
+EOF
+        cat "$log" >&2
+        die "unexpected EFI image in the base image: cannot set the volume ID"
+    fi
+
+    # UEFI boots with GRUB (linux and initrd lines), BIOS with SYSLINUX
+    # (APPEND and INITRD lines, initramfs separated by commas).
+    sed -E -e "s|^([[:space:]]*linux[[:space:]].*)\$|\\1 $option|" \
+        -e "s|^([[:space:]]*initrd[[:space:]].*)\$|\\1 $initrd|" \
+        "$boot/grub.cfg.orig" >"$boot/grub.cfg"
+    sed -E -e "s|^([[:space:]]*APPEND[[:space:]].*)\$|\\1 $option|" \
+        -e "s|^([[:space:]]*INITRD[[:space:]].*)\$|\\1,$initrd|" \
+        "$boot/syslinux.cfg.orig" >"$boot/syslinux.cfg"
+    if ! grep -q "apkovl=" "$boot/grub.cfg" || ! grep -q "apkovl=" "$boot/syslinux.cfg" ||
+        ! grep -q "$initrd" "$boot/grub.cfg" || ! grep -q "$initrd" "$boot/syslinux.cfg"; then
+        die "unexpected boot menus in the base image: cannot add the seed's options"
+    fi
+
+    if ! xorriso -indev "$BASE_ISO" -outdev "$2" \
+        -volid "$volume" \
+        -map "$boot/nexus-seed.img" "$initrd" \
+        -map "$PACKAGES_DIR" /nexus \
+        -map "$boot/grub.cfg" /boot/grub/grub.cfg \
+        -map "$boot/efi.img" /boot/grub/efi.img \
+        -map "$boot/syslinux.cfg" /boot/syslinux/syslinux.cfg \
+        -boot_image any replay >"$log" 2>&1; then
+        cat "$log" >&2
+        die "cannot build the ISO"
+    fi
+}
+
+# --------------------------------------------------------------------------
+# USB key
+# --------------------------------------------------------------------------
+
+# Print the SHA-256 checksum of standard input.
+sha256_stdin() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum | cut -d ' ' -f 1
+    else
+        shasum -a 256 | cut -d ' ' -f 1
+    fi
+}
+
+# Print the USB keys that can be written, one per line: device, then a
+# description. Internal disks, and the disk the system runs from, are never
+# listed.
+list_usb_keys() {
+    local disk info name size system_disk
+
+    case "$(uname -s)" in
+        Darwin)
+            system_disk="$(diskutil info / 2>/dev/null | awk -F': *' '/Part of Whole/ { print $2 }')"
+            for disk in $(diskutil list external physical 2>/dev/null |
+                awk '/^\/dev\/disk[0-9]+ / { print $1 }'); do
+                info="$(diskutil info "$disk" 2>/dev/null || true)"
+                if [ "/dev/$system_disk" = "$disk" ] ||
+                    ! grep -q '^ *Device Location: *External' <<<"$info" ||
+                    grep -q '^ *Virtual: *Yes' <<<"$info"; then
+                    continue
+                fi
+                name="$(awk -F': *' '/Device \/ Media Name/ { print $2 }' <<<"$info")"
+                size="$(awk -F': *' '/Disk Size/ { sub(/ \(.*/, "", $2); print $2 }' <<<"$info")"
+                printf '%s %s, %s\n' "$disk" "$name" "$size"
+            done
+            ;;
+        Linux)
+            lsblk -dnpo NAME,TYPE,TRAN,SIZE,MODEL 2>/dev/null |
+                while read -r disk type transport size name; do
+                    if [ "$type" != "disk" ] || [ "$transport" != "usb" ]; then
+                        continue
+                    fi
+                    # Never the disk the system runs from.
+                    if lsblk -lnpo MOUNTPOINT "$disk" 2>/dev/null | grep -qE '^/(boot.*)?$'; then
+                        continue
+                    fi
+                    printf '%s %s, %s\n' "$disk" "${name:-USB disk}" "$size"
+                done || true
+            ;;
+    esac
+}
+
+# Unmount every volume of a disk, so it can be written.
+unmount_disk() {
+    local mountpoint
+    case "$(uname -s)" in
+        Darwin)
+            diskutil unmountDisk "$1" >/dev/null
+            ;;
+        Linux)
+            for mountpoint in $(lsblk -lnpo MOUNTPOINT "$1" 2>/dev/null); do
+                as_root umount "$mountpoint"
+            done
+            ;;
+    esac
+}
+
+# Let the user choose a USB key, and set KEY_DEVICE and KEY_DESCRIPTION.
+# With "manual", also offer to write the ISO with another tool: KEY_DEVICE is
+# then empty. Fails when the user quits. Arguments: question, [manual].
+choose_usb_key() {
+    local question="$1" manual="${2:-}"
+    local keys count choice line letters
+
+    letters="r${manual:+/m}/q"
+    while :; do
+        keys="$(list_usb_keys)"
+        count=0
+        info ""
+        if [ -z "$keys" ]; then
+            info "No USB key found."
+            info "  r) Look again, after plugging a key in"
+        else
+            info "USB keys:"
+            while read -r line; do
+                count=$((count + 1))
+                info "  $count) $line"
+            done <<<"$keys"
+            info "  r) Look again"
+        fi
+        if [ -n "$manual" ]; then
+            info "  m) Write the ISO to a key myself"
+        fi
+        info "  q) Quit"
+        if [ "$count" -eq 0 ]; then
+            printf 'Choice? [%s] ' "$letters"
+        else
+            printf '%s [1-%s/%s] ' "$question" "$count" "$letters"
+        fi
+        read -r choice || choice="q"
+        case "$choice" in
+            "" | r | R)
+                continue
+                ;;
+            m | M)
+                if [ -n "$manual" ]; then
+                    KEY_DEVICE=""
+                    KEY_DESCRIPTION=""
+                    return 0
+                fi
+                ;;
+            q | Q)
+                return 1
+                ;;
+            *[!0-9]*) ;;
+            *)
+                if [ "$choice" -ge 1 ] && [ "$choice" -le "$count" ]; then
+                    line="$(sed -n "${choice}p" <<<"$keys")"
+                    KEY_DEVICE="${line%% *}"
+                    KEY_DESCRIPTION="${line#* }"
+                    return 0
+                fi
+                ;;
+        esac
+        info "Invalid choice: $choice"
+    done
+}
+
+# Write the ISO to a USB key: one found and chosen by the user, or written by
+# the user with another tool. Never returns without a written key: the user
+# can only quit. Arguments: ISO.
+write_key() {
+    local iso="$1"
+    local choice
+
+    if in_wsl; then
+        info ""
+        info "WSL cannot see USB keys: write the ISO from Windows."
+        wait_for_manual_write "$iso"
+        return 0
+    fi
+
+    while :; do
+        if ! choose_usb_key "Write the seed to which key?" manual; then
+            die "cancelled: no key was written."
+        fi
+        if [ -z "$KEY_DEVICE" ]; then
+            wait_for_manual_write "$iso"
+            return 0
+        fi
+        printf 'All data on %s (%s) will be erased. Continue? [y/N] ' "$KEY_DEVICE" "$KEY_DESCRIPTION"
+        read -r choice || choice=""
+        case "$choice" in
+            y | Y | yes | Yes | YES)
+                write_device "$iso" "$KEY_DEVICE"
+                return 0
+                ;;
+        esac
+    done
+}
+
+# Leave the ISO where the user can write it with another tool, and wait until
+# they say the key is written. Arguments: ISO.
+wait_for_manual_write() {
+    local windows_path choice
+
+    mkdir -p "$SEEDS_DIR"
+    MANUAL_ISO="$SEEDS_DIR/$(basename "$1")"
+    mv "$1" "$MANUAL_ISO"
+    info "Write this ISO to a USB key, with balenaEtcher for example, or Rufus in DD mode:"
+    info "  $MANUAL_ISO"
+    if in_wsl; then
+        windows_path="$(wslpath -w "$MANUAL_ISO" 2>/dev/null || true)"
+        if [ -n "$windows_path" ]; then
+            info "  From Windows: $windows_path"
+        fi
+    fi
+    info "It is deleted once you continue or quit."
+    while :; do
+        printf 'Is the key written? [y = continue, q = quit] '
+        read -r choice || choice="q"
+        case "$choice" in
+            y | Y | yes | Yes | YES)
+                return 0
+                ;;
+            q | Q)
+                die "cancelled: the key is not registered."
+                ;;
+        esac
+    done
+}
+
+# Show a percentage on the current line: label, done, total.
+progress() {
+    printf '\r  %-9s %3d%%' "$1" $(($2 * 100 / $3)) >&2
+}
+
+# Print the raw device of a disk: on macOS, rdisk is much faster and bypasses
+# the cache. Arguments: device.
+raw_device() {
+    if [ "$(uname -s)" = "Darwin" ]; then
+        printf '%s\n' "${1/\/dev\/disk//dev/rdisk}"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+# Print the SHA-256 checksum of the first bytes of a disk, read bypassing the
+# cache, with a progress. Arguments: device, size in bytes.
+device_checksum() {
+    local raw size="$2" bs total step i n
+    local block=4194304 read_options=""
+
+    raw="$(raw_device "$1")"
+    if [ "$(uname -s)" != "Darwin" ]; then
+        read_options="iflag=direct"
+    fi
+    # Read exactly the size given, in the largest blocks that divide it (up to
+    # 4 MiB), 4 MiB at a time.
+    bs=512
+    while [ $((size % (bs * 2))) -eq 0 ] && [ "$bs" -lt "$block" ]; do
+        bs=$((bs * 2))
+    done
+    total=$((size / bs))
+    step=$((block / bs))
+    # $read_options may be empty: word splitting is intended.
+    # shellcheck disable=SC2086
+    if ! {
+        i=0
+        while [ "$i" -lt "$total" ]; do
+            n="$step"
+            if [ $((i + n)) -gt "$total" ]; then
+                n=$((total - i))
+            fi
+            as_root dd if="$raw" bs="$bs" skip="$i" count="$n" $read_options 2>/dev/null || exit 1
+            i=$((i + n))
+            progress "Checking" "$i" "$total"
+        done
+    } | sha256_stdin; then
+        printf '\n' >&2
+        return 1
+    fi
+    printf '\n' >&2
+}
+
+# Offer to eject a key. Arguments: device.
+offer_eject() {
+    local choice
+    info ""
+    printf 'Eject the key? [Y/n] '
+    read -r choice || choice=""
+    case "$choice" in
+        n | N | no | No | NO)
+            return 0
+            ;;
+    esac
+    if [ "$(uname -s)" = "Darwin" ]; then
+        if ! diskutil eject "$1" >/dev/null 2>&1; then
+            info "Cannot eject $1: eject it from the Finder before unplugging it."
+            return 0
+        fi
+    else
+        unmount_disk "$1"
+        sync
+    fi
+    info "You can now unplug the key safely."
+}
+
+# Write the ISO to a device, read it back and compare: a failed write is
+# reported at once. Then offer to eject it. Arguments: ISO, device.
+write_device() {
+    local iso="$1" device="$2"
+    local raw size blocks i actual
+    local block=4194304 write_options=""
+
+    raw="$(raw_device "$device")"
+    if [ "$(uname -s)" != "Darwin" ]; then
+        write_options="conv=fsync"
+    fi
+    size="$(file_size "$iso")"
+
+    info ""
+    info "Writing the seed to $device."
+    if [ "$(id -u)" -ne 0 ]; then
+        sudo -v || die "sudo is needed to write the key."
+    fi
+    if [ "$(uname -s)" = "Darwin" ]; then
+        info ""
+        info "  IMPORTANT: at the end of the write, macOS says the key is not readable."
+        info "             Click Ignore, not Eject."
+    fi
+    info ""
+    unmount_disk "$device"
+
+    # The ISO is fed in 4 MiB blocks to a single dd, which keeps the key open
+    # until the end, and reassembles full blocks (obs) from the pipe.
+    blocks=$(((size + block - 1) / block))
+    # $write_options may be empty: word splitting is intended.
+    # shellcheck disable=SC2086
+    if ! {
+        i=0
+        while [ "$i" -lt "$blocks" ]; do
+            dd if="$iso" bs="$block" skip="$i" count=1 2>/dev/null || exit 1
+            i=$((i + 1))
+            progress "Writing" "$i" "$blocks"
+        done
+    } | as_root dd of="$raw" ibs=65536 obs="$block" $write_options 2>/dev/null; then
+        printf '\n' >&2
+        die "the write to $device failed."
+    fi
+    printf '\n' >&2
+    sync
+
+    unmount_disk "$device"
+    if ! actual="$(device_checksum "$device" "$size")"; then
+        die "cannot read the key back. Write it again."
+    fi
+    if [ "$actual" != "$ISO_SHA256" ]; then
+        die "the key does not match the ISO: the write failed. Try again, or use another key."
+    fi
+    info ""
+    info "The key is ready."
+    offer_eject "$device"
+}
+
+# Print the volume name of the ISO written on a disk (NEXUS_<key name> for a
+# seed), read from its primary volume descriptor. Arguments: device.
+volume_name() {
+    as_root dd if="$(raw_device "$1")" bs=2048 skip=16 count=1 2>/dev/null |
+        dd bs=1 skip=40 count=32 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9_'
+}
+
+# --------------------------------------------------------------------------
+# Receiver
+# --------------------------------------------------------------------------
+
+# Print the IPv4 address of this computer on its main network, or nothing.
+detect_address() {
+    local interface
+    case "$(uname -s)" in
+        Darwin)
+            interface="$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }' || true)"
+            if [ -n "$interface" ]; then
+                ipconfig getifaddr "$interface" 2>/dev/null || true
+            fi
+            ;;
+        Linux)
+            ip -4 route get 1.1.1.1 2>/dev/null |
+                awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true
+            ;;
+    esac
+}
+
+# Set RECEIVER_ADDRESS from the --receiver option, or detect it.
+# Arguments: address given with --receiver (may be empty).
+set_receiver_address() {
+    RECEIVER_ADDRESS="${1:-$(detect_address)}"
+    if [ -z "$RECEIVER_ADDRESS" ]; then
+        die "cannot find the address of this computer: give it with --receiver ADDRESS."
+    fi
+    if ! [[ "$RECEIVER_ADDRESS" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+        die "invalid receiver address: $RECEIVER_ADDRESS (an IPv4 address is expected)"
+    fi
+}
+
+# Create the receiver's HTTPS certificate for its address, if it does not
+# exist yet or was made for another address. Keys made for another address
+# no longer work: they would not reach this receiver anyway.
+ensure_receiver_certificate() {
+    mkdir -p "$RECEIVER_DIR"
+    if [ -f "$RECEIVER_DIR/cert.pem" ] && [ -f "$RECEIVER_DIR/key.pem" ] &&
+        [ "$(cat "$RECEIVER_DIR/address" 2>/dev/null)" = "$RECEIVER_ADDRESS" ]; then
+        return 0
+    fi
+    if [ -f "$RECEIVER_DIR/cert.pem" ]; then
+        info "The address of this computer changed: new receiver certificate."
+        info "Keys created for the previous address no longer work."
+    fi
+    info "Creating the receiver's certificate for $RECEIVER_ADDRESS..."
+    if ! openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+        -keyout "$RECEIVER_DIR/key.pem" -out "$RECEIVER_DIR/cert.pem" -days 3650 \
+        -subj "/CN=nexus-seed receiver" \
+        -addext "subjectAltName=IP:$RECEIVER_ADDRESS" >"$WORK_DIR/openssl.log" 2>&1; then
+        cat "$WORK_DIR/openssl.log" >&2
+        die "cannot create the receiver's certificate"
+    fi
+    chmod 600 "$RECEIVER_DIR/key.pem"
+    printf '%s\n' "$RECEIVER_ADDRESS" >"$RECEIVER_DIR/address"
+}
+
+# Create the controller's SSH key, once, and an SSH client configuration
+# for the approved machines: account seed, this key, and the host keys
+# recorded by the receiver on approval.
+ensure_controller_key() {
+    mkdir -p "$CONTROLLER_DIR"
+    chmod 700 "$CONTROLLER_DIR"
+    if [ ! -f "$CONTROLLER_DIR/id_ed25519" ]; then
+        info "Creating the controller's SSH key in $CONTROLLER_DIR/..."
+        if ! ssh-keygen -q -t ed25519 -N '' -C nexus-seed-controller \
+            -f "$CONTROLLER_DIR/id_ed25519" </dev/null; then
+            die "cannot create the controller's SSH key"
+        fi
+    fi
+    touch "$CONTROLLER_DIR/known_hosts"
+    cat >"$CONTROLLER_DIR/ssh_config" <<EOF
+# SSH client configuration for the machines approved by the receiver,
+# written by nexus-seed. Usage: ssh -F $CONTROLLER_DIR/ssh_config ADDRESS
+Host *
+    User seed
+    IdentityFile "$CONTROLLER_DIR/id_ed25519"
+    IdentitiesOnly yes
+    UserKnownHostsFile "$CONTROLLER_DIR/known_hosts"
+    StrictHostKeyChecking yes
+EOF
+}
+
+# Clear the screen and the terminal's scrollback.
+hide_screen() {
+    if [ -t 1 ]; then
+        printf '\033[H\033[2J\033[3J'
+    fi
+}
+
+# Create the key's TOTP secret on the receiver, and show it once, as a QR code
+# and as text, to add to an authenticator app. Then clear the screen: anyone
+# who sees it, or photographs it, can generate the key's codes.
+register_key() {
+    local uri secret choice
+    if ! uri="$(python3 "$RECEIVER_PROGRAM" add-key "$RECEIVER_DIR" "$SEED_NAME" "$RECEIVER_PORT")"; then
+        die "cannot register the key with the receiver"
+    fi
+    PENDING_KEY="$SEED_NAME"
+    secret="${uri#*secret=}"
+    secret="${secret%%&*}"
+    info ""
+    info "Scan this QR code with your authenticator app. It is shown only once,"
+    info "and anyone who sees or photographs it can approve machines with this key."
+    info ""
+    qrencode -t ANSIUTF8 -m 2 "$uri"
+    info ""
+    info "Or add it by hand: account nexus-seed: $SEED_NAME, secret $secret (TOTP, 6 digits, 30 s)."
+    info ""
+    while :; do
+        printf 'Is it in your app? The screen is then cleared. [y = yes, q = quit] '
+        read -r choice || choice="q"
+        case "$choice" in
+            y | Y | yes | Yes | YES)
+                break
+                ;;
+            q | Q)
+                exit 1
+                ;;
+        esac
+    done
+    PENDING_KEY=""
+    hide_screen
+}
+
+# Run the receiver in the foreground, until Ctrl-C. Once it is ready, it
+# prints the reminders given, then one to lock the screen.
+# Arguments: reminders.
+run_receiver() {
+    info ""
+    info "Boot a machine on the key, then type the code shown by your app."
+    info "To check a key meanwhile, run '$SCRIPT_NAME verify' in another terminal."
+    if [ "$(uname -s)" = "Darwin" ]; then
+        info "macOS may ask whether python3 may accept incoming connections: allow it."
+    fi
+    info ""
+    # Ctrl-C stops the receiver, not this script's cleanup.
+    trap - INT TERM
+    # In the nexus-seed folder, so the paths it shows are relative to it.
+    cd "$SCRIPT_DIR"
+    python3 "$RECEIVER_PROGRAM" serve "$RECEIVER_DIR" "$RECEIVER_ADDRESS" "$CONTROLLER_DIR" "$@" \
+        "Lock your screen whenever you step away from this computer." || true
+    trap 'exit 130' INT TERM
+}
+
+# --------------------------------------------------------------------------
+# Commands
+# --------------------------------------------------------------------------
+
+cmd_create() {
+    local address="" size
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --receiver)
+                if [ "$#" -lt 2 ]; then
+                    usage_error "create: --receiver needs an address"
+                fi
+                address="$2"
+                shift
+                ;;
+            -h | --help)
+                usage_create
+                return 0
+                ;;
+            *)
+                usage_error "create: unknown option '$1'"
+                ;;
+        esac
+        shift
+    done
+
+    if [ ! -t 0 ]; then
+        die "create needs an interactive terminal, to write the key."
+    fi
+
+    ensure_dependencies
+    info "All dependencies are installed: $DEPENDENCIES."
+
+    WORK_DIR="$(mktemp -d)"
+    set_receiver_address "$address"
+    ensure_receiver_certificate
+    ensure_controller_key
+    if ! RECEIVER_PORT="$(python3 "$RECEIVER_PROGRAM" pick-port)"; then
+        die "cannot find a free port for the receiver"
+    fi
+    info "Receiver: https://$RECEIVER_ADDRESS:$RECEIVER_PORT (this computer)"
+
+    fetch_base_image
+
+    SEED_NAME="$(generate_name)"
+    info "Key name: $SEED_NAME"
+
+    fetch_packages
+
+    info "Building the seed..."
+    build_overlay "$WORK_DIR/nexus-seed.apkovl.tar.gz"
+    build_iso "$WORK_DIR/nexus-seed.apkovl.tar.gz" "$WORK_DIR/$SEED_NAME.iso"
+
+    ISO_SHA256="$(sha256_stdin <"$WORK_DIR/$SEED_NAME.iso")"
+    size="$(file_size "$WORK_DIR/$SEED_NAME.iso")"
+    write_key "$WORK_DIR/$SEED_NAME.iso"
+
+    register_key
+    mkdir -p "$CHECKSUMS_DIR"
+    printf '%s %s\n' "$ISO_SHA256" "$size" >"$CHECKSUMS_DIR/$SEED_NAME"
+
+    info "Key $SEED_NAME is ready and registered."
+
+    run_receiver "Label the USB key with its name: $SEED_NAME."
+}
+
+cmd_receiver() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -h | --help)
+                usage_receiver
+                return 0
+                ;;
+            *)
+                usage_error "receiver: unknown option '$1'"
+                ;;
+        esac
+    done
+
+    if ! command -v python3 >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1; then
+        die "python3 or ssh-keygen is missing: run '$SCRIPT_NAME create' first, which installs them."
+    fi
+    if [ ! -f "$RECEIVER_DIR/cert.pem" ] || ! ls "$RECEIVER_DIR"/keys/*.json >/dev/null 2>&1; then
+        die "no key created on this computer yet: run '$SCRIPT_NAME create' first."
+    fi
+    ensure_controller_key
+    RECEIVER_ADDRESS="$(cat "$RECEIVER_DIR/address")"
+    if [ "$(detect_address)" != "$RECEIVER_ADDRESS" ]; then
+        info "Warning: this computer's address is no longer $RECEIVER_ADDRESS, the one the"
+        info "keys were created for. Machines will not reach the receiver."
+    fi
+    run_receiver
+}
+
+cmd_remove() {
+    local keys count line choice item names name
+    local -a items
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -h | --help)
+                usage_remove
+                return 0
+                ;;
+            *)
+                usage_error "remove: unknown option '$1'"
+                ;;
+        esac
+    done
+
+    if [ ! -t 0 ]; then
+        die "remove needs an interactive terminal, to choose the keys."
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+        die "python3 is missing: run '$SCRIPT_NAME create' first, which installs it."
+    fi
+    if ! keys="$(python3 "$RECEIVER_PROGRAM" list-keys "$RECEIVER_DIR")"; then
+        die "cannot read the receiver's keys in $RECEIVER_DIR/keys/"
+    fi
+    if [ -z "$keys" ]; then
+        info "No key created on this computer."
+        return 0
+    fi
+
+    info "Keys (created):"
+    count=0
+    while read -r line; do
+        count=$((count + 1))
+        info "  $count) ${line%% *}  (${line#* })"
+    done <<<"$keys"
+
+    while :; do
+        printf 'Remove which keys? [numbers separated by commas, Enter to cancel] '
+        read -r choice || choice=""
+        if [ -z "$choice" ]; then
+            info "No key removed."
+            return 0
+        fi
+        names=""
+        IFS=',' read -ra items <<<"$choice"
+        for item in ${items[@]+"${items[@]}"}; do
+            item="${item//[[:space:]]/}"
+            case "$item" in
+                "" | *[!0-9]*) names="" && break ;;
+            esac
+            if [ "$item" -lt 1 ] || [ "$item" -gt "$count" ]; then
+                names=""
+                break
+            fi
+            name="$(sed -n "${item}p" <<<"$keys")"
+            name="${name%% *}"
+            case " $names " in
+                *" $name "*) ;;
+                *) names="${names:+$names }$name" ;;
+            esac
+        done
+        if [ -n "$names" ]; then
+            break
+        fi
+        info "Invalid choice: $choice"
+    done
+
+    printf 'Remove %s? Machines booted with them will be refused. [y/N] ' "${names// /, }"
+    read -r choice || choice=""
+    case "$choice" in
+        y | Y | yes | Yes | YES) ;;
+        *)
+            info "No key removed."
+            return 0
+            ;;
+    esac
+    for name in $names; do
+        rm -f "$RECEIVER_DIR/keys/$name.json" "$CHECKSUMS_DIR/$name"
+        info "Removed $name."
+    done
+    info "Delete their entries from your authenticator app: nexus-seed: ${names// /, }."
+}
+
+cmd_verify() {
+    local label name expected size actual
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -h | --help)
+                usage_verify
+                return 0
+                ;;
+            *)
+                usage_error "verify: unknown option '$1'"
+                ;;
+        esac
+    done
+
+    if [ ! -t 0 ]; then
+        die "verify needs an interactive terminal, to choose the key."
+    fi
+    if in_wsl; then
+        die "WSL cannot see USB keys: a key cannot be checked from WSL."
+    fi
+    if ! choose_usb_key "Check which key?"; then
+        die "cancelled: no key was checked."
+    fi
+    if [ "$(id -u)" -ne 0 ]; then
+        sudo -v || die "sudo is needed to read the key."
+    fi
+    unmount_disk "$KEY_DEVICE"
+
+    label="$(volume_name "$KEY_DEVICE" || true)"
+    case "$label" in
+        NEXUS_*) name="${label#NEXUS_}" ;;
+        *) die "$KEY_DEVICE is not a nexus-seed key." ;;
+    esac
+    if [ ! -f "$CHECKSUMS_DIR/$name" ]; then
+        die "no checksum recorded for key $name: it was created on another computer, removed, or before verify existed. Create a new key."
+    fi
+    read -r expected size <"$CHECKSUMS_DIR/$name"
+
+    info ""
+    info "Checking key $name..."
+    if ! actual="$(device_checksum "$KEY_DEVICE" "$size")"; then
+        die "cannot read the key."
+    fi
+    if [ "$actual" != "$expected" ]; then
+        die "key $name was MODIFIED since it was written. Do not boot any machine with it: remove it with '$SCRIPT_NAME remove' and discard the USB key."
+    fi
+    info "Key $name is unchanged since it was written."
+    offer_eject "$KEY_DEVICE"
+}
+
+main() {
+    case "${1:-}" in
+        create)
+            shift
+            cmd_create "$@"
+            ;;
+        receiver)
+            shift
+            cmd_receiver "$@"
+            ;;
+        remove)
+            shift
+            cmd_remove "$@"
+            ;;
+        verify)
+            shift
+            cmd_verify "$@"
+            ;;
+        -h | --help | help)
+            usage
+            ;;
+        -V | --version)
+            version
+            ;;
+        "")
+            usage >&2
+            exit 2
+            ;;
+        *)
+            usage_error "unknown command '$1'"
+            ;;
+    esac
+}
+
+# On one line, so Bash reads nothing more from this file once main returns:
+# the file may have been updated meanwhile, while the receiver was running.
+main "$@"; exit

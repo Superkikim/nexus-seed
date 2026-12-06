@@ -1,0 +1,335 @@
+#!/bin/sh
+#
+# Approval prompt of the seed, run by init on the console in place of a login.
+# It never gives a shell: when it exits, init starts it again.
+#
+# Once the network is up, the seed tells the receiver it has booted, then
+# sends the code typed by the operator, with the machine's description and
+# its SSH host key. The receiver's certificate is on the key. Once approved,
+# the seed accepts SSH connections from the controller only, with the
+# controller's key only.
+
+. /etc/nexus-seed/seed.conf
+
+RECEIVER_URL="https://$RECEIVER_ADDRESS:$RECEIVER_PORT/api/v1"
+REQUEST=/tmp/receiver-request.json
+RESPONSE=/tmp/receiver-response.json
+LOG=/tmp/receiver.log
+HOST_KEY=/etc/ssh/ssh_host_ed25519_key
+
+# Ctrl-C, Ctrl-\ and Ctrl-Z must not interrupt the prompt.
+trap '' INT QUIT TSTP
+
+# Print the global IPv4 addresses of the machine, one per line.
+addresses() {
+	ip -4 -o addr show scope global 2>/dev/null |
+		awk '{ sub(/\/.*/, "", $4); print "  " $2 "  " $4 }'
+}
+
+header() {
+	clear
+	printf 'nexus-seed %s\n\n' "$SEED_VERSION"
+	printf 'Key: %s\n\n' "$SEED_NAME"
+}
+
+# Wait forever, keeping the screen as it is.
+halt_here() {
+	while :; do
+		sleep 3600
+	done
+}
+
+# Copy standard input without the characters that would break the JSON
+# request, nor the spaces around it.
+clean() {
+	tr -d '"\\\000-\037\177-\377' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+# Print the content of a file, cleaned; nothing if it cannot be read.
+value() {
+	if [ -r "$1" ]; then
+		clean <"$1" 2>/dev/null
+	fi
+}
+
+# Print a firmware (DMI) value.
+dmi() {
+	value "/sys/class/dmi/id/$1"
+}
+
+cpu_json() {
+	model="$(awk -F': *' '/^model name/ { print $2; exit }' /proc/cpuinfo | clean)"
+	threads="$(grep -c '^processor' /proc/cpuinfo)"
+	cores="$(awk -F': *' '/^physical id/ { p = $2 } /^core id/ { c[p "-" $2] = 1 }
+		END { n = 0; for (k in c) n++; print n }' /proc/cpuinfo)"
+	if [ "${cores:-0}" -eq 0 ]; then
+		cores="$threads"
+	fi
+	printf '{"model": "%s", "cores": %s, "threads": %s}' "$model" "${cores:-0}" "${threads:-0}"
+}
+
+# Network interfaces with a device: physical ones only.
+interfaces_json() {
+	separator=""
+	for path in /sys/class/net/*; do
+		if [ ! -e "$path/device" ]; then
+			continue
+		fi
+		name="${path##*/}"
+		ip="$(ip -4 -o addr show dev "$name" scope global 2>/dev/null |
+			awk '{ sub(/\/.*/, "", $4); print $4; exit }')"
+		driver="$(readlink "$path/device/driver" 2>/dev/null)"
+		printf '%s{"name": "%s", "mac": "%s", "ip": "%s", "link": "%s", "driver": "%s"}' \
+			"$separator" "$name" "$(value "$path/address")" "$ip" \
+			"$(value "$path/operstate")" "${driver##*/}"
+		separator=", "
+	done
+}
+
+disks_json() {
+	separator=""
+	for path in /sys/block/*; do
+		name="${path##*/}"
+		case "$name" in
+			loop* | ram* | zram* | sr* | fd*) continue ;;
+		esac
+		if [ ! -e "$path/device" ]; then
+			continue
+		fi
+		size="$(awk '{ printf "%.0f", $1 * 512 }' "$path/size" 2>/dev/null)"
+		serial="$(value "$path/device/serial")"
+		if [ -z "$serial" ] && [ -r "$path/device/vpd_pg80" ]; then
+			# SCSI unit serial number page: a 4-byte header, then the serial.
+			serial="$(tail -c +5 "$path/device/vpd_pg80" 2>/dev/null | clean)"
+		fi
+		usb=false
+		case "$(readlink -f "$path")" in
+			*/usb*) usb=true ;;
+		esac
+		printf '%s{"name": "%s", "model": "%s", "serial": "%s", "size_bytes": %s, "usb": %s}' \
+			"$separator" "$name" "$(value "$path/device/model")" "$serial" "${size:-0}" "$usb"
+		separator=", "
+	done
+}
+
+# Print the description of the machine, as JSON.
+machine_json() {
+	printf '{"manufacturer": "%s", "model": "%s", "system_serial": "%s", "board_serial": "%s", "system_uuid": "%s", ' \
+		"$(dmi sys_vendor)" "$(dmi product_name)" "$(dmi product_serial)" \
+		"$(dmi board_serial)" "$(dmi product_uuid)"
+	printf '"cpu": %s, "memory_bytes": %s, "interfaces": [%s], "disks": [%s]}' \
+		"$(cpu_json)" \
+		"$(awk '/^MemTotal:/ { printf "%.0f", $2 * 1024 }' /proc/meminfo)" \
+		"$(interfaces_json)" "$(disks_json)"
+}
+
+# Send a request to the receiver, checking its certificate: post PATH, with
+# the extra JSON fields in $2 (may be empty). The answer goes to $RESPONSE.
+# Returns wget's status: 0 if accepted, 8 if refused, anything else if the
+# receiver cannot be reached.
+post() {
+	printf '{"schema": 1, "seed_version": "%s", "seed_id": "%s", %s"machine": %s}\n' \
+		"$SEED_VERSION" "$SEED_NAME" "$2" "$(machine_json)" >"$REQUEST"
+	rm -f "$RESPONSE"
+	wget -S -o "$LOG" -O "$RESPONSE" -T 10 -t 1 \
+		--ca-certificate=/etc/nexus-seed/receiver.pem \
+		--header='Content-Type: application/json' \
+		--post-file="$REQUEST" \
+		"$RECEIVER_URL/$1"
+}
+
+# Tell the receiver that this machine has booted. Returns 0 if it was
+# reached, 1 if it refused this key, 2 if its certificate was rejected, 3 if
+# it cannot be reached.
+announce() {
+	post boot ""
+	case $? in
+		0) return 0 ;;
+		8) return 1 ;;
+		5) return 2 ;; # wget: SSL verification failure
+		*) return 3 ;;
+	esac
+}
+
+# Send the code and the SSH host key. Returns 0 if approved, 1 if the code
+# is wrong, 2 if the receiver imposes a delay, 3 if it cannot be reached.
+approve() {
+	post approve "\"code\": \"$1\", \"ssh_host_key\": \"$(awk '{ print $1 " " $2 }' "$HOST_KEY.pub")\", "
+	case $? in
+		0) return 0 ;;
+		8)
+			if grep -q 'HTTP/[0-9.]* 429' "$LOG"; then
+				return 2
+			fi
+			return 1
+			;;
+		*) return 3 ;;
+	esac
+}
+
+# Print a string field of the receiver's answer.
+answer() {
+	sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$RESPONSE" | head -n 1
+}
+
+# Accept SSH from the controller named in the approval, with its key only, as the
+# seed account. Sets SSH_ERROR and returns 1 on failure.
+open_ssh() {
+	controller="$(answer controller)"
+	key="$(answer ssh_authorized_key)"
+	if ! echo "$controller" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+		SSH_ERROR="the receiver sent no valid controller address."
+		return 1
+	fi
+	if ! echo "$key" | grep -qE '^ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9._@ -]*)?$'; then
+		SSH_ERROR="the receiver sent no valid controller key."
+		return 1
+	fi
+
+	if ! id seed >/dev/null 2>&1; then
+		adduser -D -h /home/seed -s /bin/sh seed >/dev/null 2>&1 || {
+			SSH_ERROR="cannot create the seed account."
+			return 1
+		}
+	fi
+	# No password, but not locked: a locked account cannot log in, even
+	# with a key.
+	sed -i 's/^seed:![^:]*:/seed:*:/' /etc/shadow
+	mkdir -p /home/seed/.ssh
+	printf '%s\n' "$key" >/home/seed/.ssh/authorized_keys
+	chmod 700 /home/seed/.ssh
+	chmod 600 /home/seed/.ssh/authorized_keys
+	chown -R seed:seed /home/seed
+	printf 'seed ALL=(ALL:ALL) NOPASSWD: ALL\n' >/etc/sudoers.d/seed
+	chmod 440 /etc/sudoers.d/seed
+
+	if ! rc-service sshd start >/dev/null 2>&1; then
+		SSH_ERROR="the SSH server does not start."
+		return 1
+	fi
+	if ! nft add rule inet filter input ip saddr "$controller" tcp dport 22 accept ||
+		! nft add rule inet filter output tcp dport '{ 80, 443 }' accept; then
+		SSH_ERROR="cannot open the firewall."
+		return 1
+	fi
+	# The repositories on the key only hold the seed's packages: use Alpine's
+	# online ones, so the controller can install any package.
+	if ! cp /etc/nexus-seed/repositories /etc/apk/repositories; then
+		SSH_ERROR="cannot set the package repositories."
+		return 1
+	fi
+	CONTROLLER="$controller"
+}
+
+# Without its firewall, the seed stays offline and says why.
+if ! nft list table inet filter >/dev/null 2>&1; then
+	header
+	printf 'ERROR: the firewall is not loaded. The network stays off.\n'
+	printf 'Create this key again.\n'
+	halt_here
+fi
+
+# The SSH host key, generated at each boot, is sent with the approval
+# request, so the controller can check the machine it connects to.
+if [ ! -f "$HOST_KEY" ] &&
+	! ssh-keygen -q -t ed25519 -N '' -C '' -f "$HOST_KEY" >/dev/null 2>&1; then
+	header
+	printf 'ERROR: cannot create the SSH host key.\n'
+	halt_here
+fi
+
+# Wait for a network address.
+waited=0
+while [ -z "$(addresses)" ]; do
+	header
+	printf 'Waiting for a network address (DHCP)... %ss\n' "$waited"
+	if [ "$waited" -ge 30 ]; then
+		printf '\nNo address yet: check the network cable.\n'
+	fi
+	sleep 2
+	waited=$((waited + 2))
+done
+
+# Set the clock if the Internet is reachable: the receiver's certificate is
+# checked against it. Best effort, in the background.
+ntpd -n -q -p pool.ntp.org >/dev/null 2>&1 &
+
+# No code is asked until the receiver is reached: it checks the code.
+while :; do
+	header
+	printf 'Contacting the receiver at %s:%s...\n' "$RECEIVER_ADDRESS" "$RECEIVER_PORT"
+	announce
+	case $? in
+		0) break ;;
+		1)
+			header
+			printf 'ERROR: the receiver refused this key: it was removed, or the\n'
+			printf 'receiver was set up again.\n\n'
+			printf 'Create a new key.\n'
+			halt_here
+			;;
+		2)
+			header
+			printf 'Network:\n%s\n\n' "$(addresses)"
+			printf 'ERROR: the receiver at %s:%s was reached, but its certificate\n' \
+				"$RECEIVER_ADDRESS" "$RECEIVER_PORT"
+			printf 'is not accepted.\n\n'
+			printf 'Check the clock of this machine: %s (UTC).\n' "$(date -u '+%Y-%m-%d %H:%M')"
+			printf 'If it is wrong, set it in the firmware setup (BIOS/UEFI), then restart.\n'
+			printf 'Otherwise, the receiver was set up again: create a new key.\n\n'
+			;;
+		*)
+			header
+			printf 'Network:\n%s\n\n' "$(addresses)"
+			printf 'ERROR: the receiver cannot be reached at %s:%s.\n\n' \
+				"$RECEIVER_ADDRESS" "$RECEIVER_PORT"
+			printf 'Check that:\n'
+			printf '  - the receiver is running on the computer that created this key;\n'
+			printf '  - this machine is on a network from which that computer can be reached;\n'
+			printf '  - that computer still has the address %s.\n\n' "$RECEIVER_ADDRESS"
+			;;
+	esac
+	printf 'Press Enter to try again.'
+	read -r _ || sleep 5
+done
+
+while :; do
+	header
+	printf 'Network:\n%s\n\n' "$(addresses)"
+	printf 'Receiver: reached\n\n'
+	printf 'Approval code: '
+	read -r code || code=""
+	case "$code" in
+		[0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+		*)
+			printf '\nThe code has 6 digits.\n'
+			sleep 2
+			continue
+			;;
+	esac
+	printf '\nChecking the code with the receiver...\n'
+	approve "$code"
+	case $? in
+		0) break ;;
+		1) printf '\nREJECTED: wrong code.\n' ;;
+		2) printf '\nToo many wrong codes: wait a minute, then try again.\n' ;;
+		*)
+			printf '\nCannot reach the receiver at %s:%s.\n' "$RECEIVER_ADDRESS" "$RECEIVER_PORT"
+			printf 'Check that it is running, and that this machine is on its network.\n'
+			;;
+	esac
+	sleep 4
+done
+
+header
+printf 'Starting SSH...\n'
+if open_ssh; then
+	header
+	printf 'APPROVED\n\nNetwork:\n%s\n\n' "$(addresses)"
+	printf 'SSH: accepts connections from the controller %s only, account seed.\n' "$CONTROLLER"
+else
+	header
+	printf 'APPROVED, but SSH does not accept connections: %s\n' "$SSH_ERROR"
+	printf 'Create this key again.\n'
+fi
+halt_here

@@ -1,0 +1,3 @@
+# The network never comes up on an unprotected seed: if the firewall or the
+# lockdown fails to start, dhcpcd does not start either.
+rc_need="nftables nexus-seed"

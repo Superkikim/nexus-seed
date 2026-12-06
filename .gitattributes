@@ -1,0 +1,2 @@
+# Keep Unix line endings on every platform: Bash scripts break with CRLF.
+* text=auto eol=lf

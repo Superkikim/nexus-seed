@@ -1,0 +1,105 @@
+# Usage
+
+## Commands
+
+```sh
+./nexus-seed --help             # general help
+./nexus-seed --version          # version
+./nexus-seed create             # create a key, then start the receiver
+./nexus-seed receiver           # start the receiver for the keys already created
+./nexus-seed remove             # remove keys from the receiver
+./nexus-seed verify             # check that a key was not modified
+./nexus-seed <command> --help   # help on a command
+```
+
+Exit status: `0` on success, `1` on error, `2` on a wrong command or option.
+
+### create
+
+```sh
+./nexus-seed create [--receiver ADDRESS]
+```
+
+1. Builds a seed for a new key, with the address of this computer, which runs the receiver. The address is detected; give it with `--receiver` if needed.
+2. Writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered. If no key is found, it asks whether to look again, let you write the ISO yourself, or quit. To write it yourself (always in WSL), it leaves the ISO in `local_resources/seeds/<name>.iso`, waits until you say the key is written with a tool such as balenaEtcher, then deletes it. Quitting leaves no key registered.
+3. Shows the key's QR code: scan it with your authenticator app. The entry appears as `nexus-seed: <name>`. It is shown only once: anyone who sees or photographs it can approve machines with the key. Once you confirm it is scanned, the screen and the terminal's scrollback are cleared. Quitting instead leaves no key registered.
+4. Starts the receiver, until Ctrl-C. For each approved machine, it shows its description and the command to connect to it. To check a key meanwhile, run `verify` in another terminal.
+
+Each key reaches the receiver on its own random port, and only works on that port.
+
+On macOS, the system may ask whether `python3` may accept incoming connections: allow it.
+
+### receiver
+
+```sh
+./nexus-seed receiver
+```
+
+Starts the receiver again, for all the keys created on this computer, until Ctrl-C. It prints each machine that boots with a key, then each approval and refusal. Approved machines are saved in `local_resources/receiver/machines/`.
+
+The keys only work while this computer keeps the address they were created with.
+
+### remove
+
+```sh
+./nexus-seed remove
+```
+
+Lists the keys created on this computer. Choose the ones to remove by their numbers, separated by commas (`1,3`), then confirm. Their TOTP secrets and checksums are deleted, and machines booted with them are refused, even by a receiver already running. Then delete their entries from your authenticator app. The USB keys can be written again with `create`.
+
+### verify
+
+```sh
+./nexus-seed verify
+```
+
+Lists the USB keys. Choose one: it is read back (requires `sudo`) and compared with the checksum recorded when it was created on this computer. Do it before reusing a key that left your hands: see [security](security.md#checking-a-key). A modified key must not be used: remove it and discard the USB key.
+
+It also checks a key you wrote yourself. It cannot run in WSL, which does not see USB keys.
+
+## Operator workflow
+
+1. Run `./nexus-seed create`, write the key, scan its QR code. The receiver starts.
+2. Plug the network cable and the USB key into a machine, and power it on.
+3. Choose the USB key in the boot menu (often `F11` or `F12`).
+4. The receiver prints that the machine has booted. The screen shows the key's name and the machine's address, and once the receiver is reached, asks for a code. If it cannot be reached, the screen says why and what to check, and tries again when you press Enter. Type the current code for that key from your authenticator app.
+5. The screen shows `APPROVED` and accepts SSH connections from the controller, or shows why the code was refused and asks again. The receiver shows the machine's description and the command to connect to it.
+6. Move the USB key to the next machine.
+
+## Connecting to a machine
+
+`create` makes the controller's SSH key once, in `local_resources/controller/`, with an SSH client configuration. From the nexus-seed folder:
+
+```sh
+ssh -F local_resources/controller/ssh_config 192.0.2.50
+```
+
+It connects as `seed`, which has `sudo` without password, and checks the machine's host key, recorded by the receiver on approval. The description of each approved machine is in `local_resources/receiver/machines/`, as JSON: see the [approval request](approval.md).
+
+Your tool connects the same way, for example Ansible:
+
+```sh
+ansible all -i 192.0.2.50, -u seed -b --ssh-common-args "-F local_resources/controller/ssh_config" -m raw -a "apk add python3"
+```
+
+Then it takes over: see the [design](design.md#after-approval).
+
+The controller reaches the machine at the address its request came from. If the machine is behind NAT, the receiver warns that SSH will not work as is, instead of showing the command.
+
+## Working by hand
+
+Connected over SSH, you can do anything with `sudo`. Any Alpine package can be installed, from Alpine's online repositories:
+
+```sh
+sudo apk add pciutils
+```
+
+The firewall lets in SSH from the controller only, and lets out DNS, NTP, HTTP and HTTPS only. Open what you need:
+
+```sh
+sudo nft add rule inet filter input ip saddr 192.0.2.10 tcp dport 8080 accept   # inbound, from 192.0.2.10
+sudo nft add rule inet filter output tcp dport 22 accept                        # outbound, to any address
+sudo nft list ruleset                                                           # show the rules
+```
+
+The seed runs from memory: every change is lost when the machine restarts.
