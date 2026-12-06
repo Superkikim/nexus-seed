@@ -62,7 +62,7 @@ The order matters. If a step fails, the following ones do not run and the machin
 
 1. Lock root's password and load the firewall: nothing inbound.
 2. Bring up the network (DHCP), outbound only. It never starts if step 1 failed: the console then says so.
-3. Tell the receiver that the machine has booted, over HTTPS, checking its certificate. The receiver shows it; the console shows whether the receiver was reached.
+3. Tell the receiver that the machine has booted, over HTTPS, checking its certificate. The receiver shows it. The console asks for the code only once the receiver is reached; otherwise it shows why, and tries again on request.
 4. Show the key's name and ask for the approval code on the console.
 5. Send the code and the machine record to the receiver.
 6. Rejected: show `REJECTED` and ask again. Approved: show `APPROVED` and the machine's address.

@@ -60,7 +60,7 @@ The seed then accepts SSH connections from the `controller` address only, to the
 
 ## Boot notice
 
-As soon as it has a network address, before the operator types the code, the seed sends `POST https://<receiver>:<port>/api/v1/boot` with the same body, without `code` and `ssh_host_key`. The receiver shows that the machine has booted and is waiting for its code. The seed shows whether the receiver was reached.
+As soon as it has a network address, before the operator types the code, the seed sends `POST https://<receiver>:<port>/api/v1/boot` with the same body, without `code` and `ssh_host_key`. The receiver shows that the machine has booted and is waiting for its code. The seed asks for the code only once the receiver is reached. Otherwise it shows why, with what to check, and tries again when the operator presses Enter: the receiver cannot be reached, its certificate is not accepted (check the machine's clock), or it refused the key (`403`: the seed stops).
 
 | Status | Meaning |
 |---|---|
