@@ -83,3 +83,21 @@ ansible all -i 192.0.2.50, -u seed -b --ssh-common-args "-F local_resources/cont
 ```
 
 Then it takes over: see the [design](design.md#after-approval).
+
+## Working by hand
+
+Connected over SSH, you can do anything with `sudo`. Any Alpine package can be installed, from Alpine's online repositories:
+
+```sh
+sudo apk add pciutils
+```
+
+The firewall lets in SSH from the controller only, and lets out DNS, NTP, HTTP and HTTPS only. Open what you need:
+
+```sh
+sudo nft add rule inet filter input ip saddr 192.0.2.10 tcp dport 8080 accept   # inbound, from 192.0.2.10
+sudo nft add rule inet filter output tcp dport 22 accept                        # outbound, to any address
+sudo nft list ruleset                                                           # show the rules
+```
+
+The seed runs from memory: every change is lost when the machine restarts.
