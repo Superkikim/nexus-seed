@@ -236,11 +236,13 @@ class Handler(BaseHTTPRequestHandler):
             lines.append("%s %s" % (client, request["ssh_host_key"]))
             known_hosts.write_text("\n".join(lines) + "\n")
 
+        print(flush=True)
         log("APPROVED  key %s, machine %s" % (name, client))
         for label, text in details(request) + [
                 ("Record", shorten(record)),
                 ("Connect", "ssh -F %s %s" % (shorten(self.controller_dir / "ssh_config"), client))]:
             print("          %-13s %s" % (label, text), flush=True)
+        print(flush=True)
         public_key = (self.controller_dir / "id_ed25519.pub").read_text().split()
         return self.reply(200, {"approved": True, "controller": self.address,
                                 "ssh_authorized_key": "%s %s nexus-seed-controller"
@@ -284,6 +286,7 @@ def serve(data_dir, address, controller_dir):
         sys.exit("cannot listen on any port")
 
     log("Receiver ready. Press Ctrl-C to stop.")
+    print(flush=True)
     try:
         threading.Event().wait()
     except KeyboardInterrupt:
