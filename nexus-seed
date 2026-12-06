@@ -1655,4 +1655,6 @@ main() {
     esac
 }
 
-main "$@"
+# On one line, so Bash reads nothing more from this file once main returns:
+# the file may have been updated meanwhile, while the receiver was running.
+main "$@"; exit
