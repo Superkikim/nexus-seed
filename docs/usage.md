@@ -8,6 +8,7 @@
 ./nexus-seed create             # create a key, then start the receiver
 ./nexus-seed receiver           # start the receiver for the keys already created
 ./nexus-seed remove             # remove keys from the receiver
+./nexus-seed verify             # check that a key was not modified
 ./nexus-seed <command> --help   # help on a command
 ```
 
@@ -44,13 +45,17 @@ The keys only work while this computer keeps the address they were created with.
 ./nexus-seed remove
 ```
 
-Lists the keys created on this computer. Choose the ones to remove by their numbers, separated by commas (`1,3`), then confirm. Their TOTP secrets are deleted, and machines booted with them are refused, even by a receiver already running. Then delete their entries from your authenticator app. The USB keys can be written again with `create`.
+Lists the keys created on this computer. Choose the ones to remove by their numbers, separated by commas (`1,3`), then confirm. Their TOTP secrets and checksums are deleted, and machines booted with them are refused, even by a receiver already running. Then delete their entries from your authenticator app. The USB keys can be written again with `create`.
 
-### Planned
+### verify
 
 ```sh
-./nexus-seed verify   # check a key before reusing it, see security
+./nexus-seed verify
 ```
+
+Lists the USB keys. Choose one: it is read back (requires `sudo`) and compared with the checksum recorded when it was created on this computer. Do it before reusing a key that left your hands: see [security](security.md#checking-a-key). A modified key must not be used: remove it and discard the USB key.
+
+It also checks a key you wrote yourself. It cannot run in WSL, which does not see USB keys.
 
 ## Operator workflow
 

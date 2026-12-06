@@ -40,9 +40,7 @@ Details of the firewall rules and accounts are in the [design](design.md#securit
 
 ## Checking a key
 
-Planned for 0.1.0.
-
-When a key is written, `nexus-seed` records a SHA-256 checksum of everything written to it, on the computer that created it. This covers the boot sector and partition table as well as the files.
+When a key is created, `nexus-seed` records a SHA-256 checksum of everything written to it, in `local_resources/checksums/`, on the computer that created it. This covers the boot sector and partition table as well as the files.
 
 Before reusing a key that left your hands, plug it into that computer and run:
 
@@ -50,7 +48,9 @@ Before reusing a key that left your hands, plug it into that computer and run:
 ./nexus-seed verify
 ```
 
-Any change to the content changes the checksum.
+It reads the key back and compares it with the checksum. Any change to the content changes the checksum. Booting a machine does not: the seed never writes to its key.
+
+Creating a new key is about as quick, and gives the same guarantee. The check tells you more: whether the key was tampered with while out of your sight.
 
 The check is only meaningful from a trusted computer. A modified key could fake a check of its own or send the expected checksum, so the seed neither checks itself at boot nor sends its checksum to the receiver.
 
