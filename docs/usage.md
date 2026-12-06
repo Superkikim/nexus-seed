@@ -22,8 +22,8 @@ Exit status: `0` on success, `1` on error, `2` on a wrong command or option.
 
 1. Builds a seed for a new key, with the address of this computer, which runs the receiver. The address is detected; give it with `--receiver` if needed.
 2. Writes it to a USB key you choose and confirm (requires `sudo`), then reads the key back to check it. Internal disks are never offered. If no key is found, it asks whether to look again, let you write the ISO yourself, or quit. To write it yourself (always in WSL), it leaves the ISO in `local_resources/seeds/<name>.iso`, waits until you say the key is written with a tool such as balenaEtcher, then deletes it. Quitting leaves no key registered.
-3. Shows the key's QR code: scan it with your authenticator app. The entry appears as `nexus-seed: <name>`.
-4. Starts the receiver, until Ctrl-C. For each approved machine, it shows its description and the command to connect to it.
+3. Shows the key's QR code: scan it with your authenticator app. The entry appears as `nexus-seed: <name>`. It is shown only once: anyone who sees or photographs it can approve machines with the key. Once you confirm it is scanned, the screen and the terminal's scrollback are cleared. Quitting instead leaves no key registered.
+4. Starts the receiver, until Ctrl-C. For each approved machine, it shows its description and the command to connect to it. To check a key meanwhile, run `verify` in another terminal.
 
 Each key reaches the receiver on its own random port, and only works on that port.
 

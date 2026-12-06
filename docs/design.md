@@ -39,7 +39,7 @@ Apart from `sudo`, nothing is added for the user's tool: it installs what it nee
 3. Pick the key's receiver port at random, among the free dynamic ports (49152 to 65535).
 4. Download the seed's packages and their dependencies, kept in `local_resources/cache/` too, and build the overlay, with a configuration holding the key's name, and the receiver's address, port and certificate. Use `xorriso` to add both to the ISO, with the boot option that loads this overlay.
 5. Write the ISO to a USB key chosen and confirmed by the user. Internal disks are refused. Read the key back and compare it with what was written: a failed write is reported at once, not discovered at boot. Record its checksum, so the key can be checked later with `nexus-seed verify` (see [security](security.md#checking-a-key)).
-6. Create a TOTP secret for this key, register it with the receiver, and display it as a QR code and as text, to add to any authenticator app. The entry is named after the key: `nexus-seed: K7MQ2X`.
+6. Create a TOTP secret for this key, register it with the receiver, and display it once as a QR code and as text, to add to any authenticator app. The screen is cleared once the user confirms it is scanned: the secret is never shown again. The entry is named after the key: `nexus-seed: K7MQ2X`.
 7. Start the receiver.
 
 Requirements: Bash, `curl`, `gpg`, `openssl`, `python3`, `qrencode`, `ssh-keygen`, `xorriso`.
