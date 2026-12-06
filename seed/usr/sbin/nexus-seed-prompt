@@ -169,27 +169,17 @@ answer() {
 	sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$RESPONSE" | head -n 1
 }
 
-# Print a number field of the receiver's answer.
-number() {
-	sed -n "s/.*\"$1\": *\([0-9][0-9]*\).*/\1/p" "$RESPONSE" | head -n 1
-}
-
 # Accept SSH from the controller named in the approval, with its key only, as the
 # seed account. Sets SSH_ERROR and returns 1 on failure.
 open_ssh() {
 	controller="$(answer controller)"
 	key="$(answer ssh_authorized_key)"
-	port="$(number ssh_port)"
 	if ! echo "$controller" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
 		SSH_ERROR="the receiver sent no valid controller address."
 		return 1
 	fi
 	if ! echo "$key" | grep -qE '^ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9._@ -]*)?$'; then
 		SSH_ERROR="the receiver sent no valid controller key."
-		return 1
-	fi
-	if [ -z "$port" ] || [ "$port" -lt 1024 ] || [ "$port" -gt 65535 ]; then
-		SSH_ERROR="the receiver sent no valid SSH port."
 		return 1
 	fi
 
@@ -210,13 +200,11 @@ open_ssh() {
 	printf 'seed ALL=(ALL:ALL) NOPASSWD: ALL\n' >/etc/sudoers.d/seed
 	chmod 440 /etc/sudoers.d/seed
 
-	# The port is chosen by the receiver at each approval.
-	printf 'Port %s\n' "$port" >/etc/ssh/sshd_config.d/port.conf
 	if ! rc-service sshd start >/dev/null 2>&1; then
 		SSH_ERROR="the SSH server does not start."
 		return 1
 	fi
-	if ! nft add rule inet filter input ip saddr "$controller" tcp dport "$port" accept ||
+	if ! nft add rule inet filter input ip saddr "$controller" tcp dport 22 accept ||
 		! nft add rule inet filter output tcp dport '{ 80, 443 }' accept; then
 		SSH_ERROR="cannot open the firewall."
 		return 1
@@ -228,7 +216,6 @@ open_ssh() {
 		return 1
 	fi
 	CONTROLLER="$controller"
-	SSH_PORT="$port"
 }
 
 # Without its firewall, the seed stays offline and says why.
@@ -303,7 +290,7 @@ printf 'Starting SSH...\n'
 if open_ssh; then
 	header
 	printf 'APPROVED\n\nNetwork:\n%s\n\n' "$(addresses)"
-	printf 'SSH: accepts connections from the controller %s only, on port %s, account seed.\n' "$CONTROLLER" "$SSH_PORT"
+	printf 'SSH: accepts connections from the controller %s only, account seed.\n' "$CONTROLLER"
 else
 	header
 	printf 'APPROVED, but SSH does not accept connections: %s\n' "$SSH_ERROR"

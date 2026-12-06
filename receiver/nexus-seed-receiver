@@ -17,8 +17,8 @@ DATA_DIR holds the receiver's certificate (cert.pem, key.pem), one file per
 key in keys/, and one file per approved machine in machines/.
 
 CONTROLLER_DIR holds the controller's SSH key (id_ed25519.pub is sent to the
-seeds on approval), and the files where the SSH port (hosts) and host key
-(known_hosts) of each approved machine are recorded.
+seeds on approval), and the known_hosts file where the host key of each
+approved machine is recorded.
 """
 
 import base64
@@ -237,32 +237,17 @@ class Handler(BaseHTTPRequestHandler):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         request.pop("code", None)
         request["address"] = client
-        # A random SSH port for this machine, at each approval.
-        port = secrets.choice(PORTS)
-        request["ssh_port"] = port
         request["approved"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         record = machines / ("%s-%s.json" % (name, stamp))
         record.write_text(json.dumps(request, indent=2) + "\n")
 
-        # The controller trusts this host key for this address, and no other,
-        # and reaches it on its port: ssh_config includes the hosts file.
+        # The controller trusts this host key for this address, and no other.
         known_hosts = self.controller_dir / "known_hosts"
-        hosts = self.controller_dir / "hosts"
         with self.lock:
             lines = known_hosts.read_text().splitlines() if known_hosts.exists() else []
-            lines = [line for line in lines
-                     if not line.startswith((client + " ", "[%s]:" % client))]
-            lines.append("[%s]:%d %s" % (client, port, request["ssh_host_key"]))
+            lines = [line for line in lines if not line.startswith(client + " ")]
+            lines.append("%s %s" % (client, request["ssh_host_key"]))
             known_hosts.write_text("\n".join(lines) + "\n")
-            ports, host = {}, None
-            for words in (line.split() for line in
-                          (hosts.read_text().splitlines() if hosts.exists() else [])):
-                if len(words) == 2 and words[0] == "Host":
-                    host = words[1]
-                elif len(words) == 2 and words[0] == "Port" and host:
-                    ports[host] = words[1]
-            ports[client] = str(port)
-            hosts.write_text("".join("Host %s\n    Port %s\n" % item for item in ports.items()))
 
         print(flush=True)
         log("APPROVED  key %s, machine %s" % (name, client))
@@ -274,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
             print(("              " + line).rstrip(), flush=True)
         print(flush=True)
         public_key = (self.controller_dir / "id_ed25519.pub").read_text().split()
-        return self.reply(200, {"approved": True, "controller": self.address, "ssh_port": port,
+        return self.reply(200, {"approved": True, "controller": self.address,
                                 "ssh_authorized_key": "%s %s nexus-seed-controller"
                                 % (public_key[0], public_key[1])})
 
