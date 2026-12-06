@@ -68,7 +68,7 @@ The order matters. If a step fails, the following ones do not run and the machin
 6. Rejected: show `REJECTED` and ask again. Approved: show `APPROVED` and the machine's address.
 7. Add the controller's public key, received with the approval, and open SSH to the controller only.
 
-The seed itself only needs to reach the receiver. Your tool will usually need Internet access, to install packages.
+The seed itself only needs to reach the receiver. Your tool will usually need Internet access, to install packages: after approval, the seed uses Alpine's online repositories, of the same release, instead of the ones on the key, which only hold the seed's packages.
 
 At any time, the machine's power button shuts the seed down cleanly.
 
