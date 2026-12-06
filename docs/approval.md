@@ -45,19 +45,18 @@ Hardware details are declared by the machine and can be faked: use them for info
 
 | Status | Meaning | Body |
 |---|---|---|
-| `200` | approved | `{"approved": true, "controller": "192.0.2.10", "ssh_port": 53127, "ssh_authorized_key": "ssh-ed25519 AAAA..."}` |
+| `200` | approved | `{"approved": true, "controller": "192.0.2.10", "ssh_authorized_key": "ssh-ed25519 AAAA..."}` |
 | `400` | malformed request | none |
 | `403` | wrong code, unknown or revoked key, or not the key's port | none |
 | `429` | 3 wrong codes in a row: wait 60 seconds | none |
 
 On approval, the receiver:
 
-- picks a random SSH port for the machine (49152 to 65535), a new one at each approval;
-- saves the request, with the machine's address, its SSH port and the approval time, in `local_resources/receiver/machines/<key>-<time>.json`, for your tool to read;
-- records the machine's SSH port in `local_resources/controller/hosts`, and its host key in `local_resources/controller/known_hosts`;
+- saves the request, with the machine's address and the approval time, in `local_resources/receiver/machines/<key>-<time>.json`, for your tool to read;
+- records the machine's host key for its address in `local_resources/controller/known_hosts`;
 - shows the machine's description and the command to connect to it.
 
-The seed then accepts SSH connections on `ssh_port`, from the `controller` address only, to the `seed` account with the `ssh_authorized_key` only.
+The seed then accepts SSH connections from the `controller` address only, to the `seed` account with the `ssh_authorized_key` only.
 
 ## Boot notice
 
