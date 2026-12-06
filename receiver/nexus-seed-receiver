@@ -233,7 +233,8 @@ class Handler(BaseHTTPRequestHandler):
         log("APPROVED  key %s, machine %s" % (name, client))
         for label, text in details(request) + [
                 ("Record", shorten(record)),
-                ("Connect", "ssh -F %s %s" % (shorten(self.controller_dir / "ssh_config"), client))]:
+                ("Connect", "from this computer, in the nexus-seed folder:"),
+                ("", "ssh -F %s %s" % (shorten(self.controller_dir / "ssh_config"), client))]:
             print("          %-13s %s" % (label, text), flush=True)
         print(flush=True)
         public_key = (self.controller_dir / "id_ed25519.pub").read_text().split()
@@ -243,7 +244,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def shorten(path):
-    """A path relative to the current folder when inside it, absolute otherwise."""
+    """A path relative to the current folder when inside it, absolute otherwise.
+    nexus-seed runs the receiver in its own folder."""
     try:
         return str(Path(path).resolve().relative_to(Path.cwd()))
     except ValueError:

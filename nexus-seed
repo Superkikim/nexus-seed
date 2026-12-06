@@ -1397,6 +1397,8 @@ run_receiver() {
     info ""
     # Ctrl-C stops the receiver, not this script's cleanup.
     trap - INT TERM
+    # In the nexus-seed folder, so the paths it shows are relative to it.
+    cd "$SCRIPT_DIR"
     python3 "$RECEIVER_PROGRAM" serve "$RECEIVER_DIR" "$RECEIVER_ADDRESS" "$CONTROLLER_DIR" "$@" \
         "Lock your screen whenever you step away from this computer." || true
     trap 'exit 130' INT TERM
