@@ -208,6 +208,12 @@ open_ssh() {
 		SSH_ERROR="cannot open the firewall."
 		return 1
 	fi
+	# The repositories on the key only hold the seed's packages: use Alpine's
+	# online ones, so the controller can install any package.
+	if ! cp /etc/nexus-seed/repositories /etc/apk/repositories; then
+		SSH_ERROR="cannot set the package repositories."
+		return 1
+	fi
 	CONTROLLER="$controller"
 }
 

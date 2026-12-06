@@ -95,6 +95,10 @@ SEED_NAME=""
 # Repositories of packages added to the ISO, set by fetch_packages.
 PACKAGES_DIR=""
 
+# Alpine release branch of the base image, for example v3.25, set by
+# fetch_packages.
+ALPINE_BRANCH=""
+
 # ISO left for the user to write to a key, removed on exit; set by
 # wait_for_manual_write.
 MANUAL_ISO=""
@@ -687,14 +691,14 @@ END {
 # from them at boot, and checks them against the signed indexes. Packages
 # are kept in the cache and reused. Sets PACKAGES_DIR.
 fetch_packages() {
-    local branch cache list repo name version size file cached
+    local cache list repo name version size file cached
     local count=0 total=0 keep="|"
     local resolver_args=()
 
     # The repositories of the base image's release, for example v3.25.
-    branch="${BASE_ISO##*/alpine-standard-}"
-    branch="v${branch%.*-x86_64.iso}"
-    cache="$CACHE_DIR/packages/$branch"
+    ALPINE_BRANCH="${BASE_ISO##*/alpine-standard-}"
+    ALPINE_BRANCH="v${ALPINE_BRANCH%.*-x86_64.iso}"
+    cache="$CACHE_DIR/packages/$ALPINE_BRANCH"
     PACKAGES_DIR="$WORK_DIR/packages"
     list="$WORK_DIR/packages.list"
 
@@ -702,7 +706,7 @@ fetch_packages() {
     for repo in $ALPINE_REPOSITORIES; do
         mkdir -p "$PACKAGES_DIR/$repo/x86_64"
         if ! download --silent --show-error -o "$PACKAGES_DIR/$repo/x86_64/APKINDEX.tar.gz" \
-            "$ALPINE_MIRROR/$branch/$repo/x86_64/APKINDEX.tar.gz"; then
+            "$ALPINE_MIRROR/$ALPINE_BRANCH/$repo/x86_64/APKINDEX.tar.gz"; then
             die "cannot download the index of the Alpine $repo repository"
         fi
         if ! tar -xzOf "$PACKAGES_DIR/$repo/x86_64/APKINDEX.tar.gz" APKINDEX \
@@ -723,7 +727,7 @@ fetch_packages() {
         if [ ! -f "$cached" ] || [ "$(file_size "$cached")" != "$size" ]; then
             mkdir -p "$cache/$repo"
             if ! download --silent --show-error -o "$cached.part" \
-                "$ALPINE_MIRROR/$branch/$repo/x86_64/$file"; then
+                "$ALPINE_MIRROR/$ALPINE_BRANCH/$repo/x86_64/$file"; then
                 die "cannot download the package $file"
             fi
             if [ "$(file_size "$cached.part")" != "$size" ]; then
@@ -775,7 +779,7 @@ add_services() {
 # the services to start. Arguments: archive to create.
 build_overlay() {
     local stage="$WORK_DIR/overlay"
-    local file mode tar_options
+    local file mode tar_options repo
 
     umask 022
     mkdir "$stage"
@@ -808,6 +812,12 @@ define RECEIVER_PORT = $RECEIVER_PORT
 EOF
     # The seed checks the receiver against this certificate.
     install -m 644 "$RECEIVER_DIR/cert.pem" "$stage/etc/nexus-seed/receiver.pem"
+    # Alpine's online repositories, of the base image's release. The ones on
+    # the key only hold the seed's packages: after approval, the seed uses
+    # these instead, so your tool can install any package.
+    for repo in $ALPINE_REPOSITORIES; do
+        printf '%s/%s/%s\n' "$ALPINE_MIRROR" "$ALPINE_BRANCH" "$repo"
+    done >"$stage/etc/nexus-seed/repositories"
     printf 'nexus-seed-%s\n' "$(tr '[:upper:]' '[:lower:]' <<<"$SEED_NAME")" >"$stage/etc/hostname"
     printf '%s\n' $SEED_PACKAGES >"$stage/etc/apk/world"
 
