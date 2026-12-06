@@ -74,7 +74,7 @@ It also checks a key you wrote yourself. It cannot run in WSL, which does not se
 ssh -F local_resources/controller/ssh_config 192.0.2.50
 ```
 
-It connects as `seed`, which has `sudo` without password, and checks the machine's host key, recorded by the receiver on approval. The description of each approved machine is in `local_resources/receiver/machines/`, as JSON: see the [approval request](approval.md).
+It connects as `seed`, which has `sudo` without password, on the random SSH port the receiver chose for the machine, and checks the machine's host key: the receiver records both on approval. The port is also in the machine's description. The description of each approved machine is in `local_resources/receiver/machines/`, as JSON: see the [approval request](approval.md).
 
 Your tool connects the same way, for example Ansible:
 
@@ -92,7 +92,7 @@ Connected over SSH, you can do anything with `sudo`. Any Alpine package can be i
 sudo apk add pciutils
 ```
 
-The firewall lets in SSH from the controller only, and lets out DNS, NTP, HTTP and HTTPS only. Open what you need:
+The firewall lets in SSH from the controller only, on the port the receiver chose, and lets out DNS, NTP, HTTP and HTTPS only. Open what you need:
 
 ```sh
 sudo nft add rule inet filter input ip saddr 192.0.2.10 tcp dport 8080 accept   # inbound, from 192.0.2.10

@@ -19,7 +19,7 @@ Details of the firewall rules and accounts are in the [design](design.md#securit
 | Rogue device on the network sending fake requests | needs a valid code, only visible to the operator |
 | Fake receiver on the network | the seed checks the receiver's certificate: a fake receiver gets neither the code nor the machine's description, and cannot supply its own SSH key |
 | Network access to the seed before approval | no inbound connection is allowed, no service listens |
-| Network access to the seed after approval | SSH from the controller only, with its key only |
+| Network access to the seed after approval | SSH from the controller only, with its key only, on a random port |
 | Guessing codes | the receiver refuses a key's requests for 60 seconds after 3 failures |
 | Probing the receiver | each key reaches it on its own random port, and only works on that port |
 | Someone at the machine's keyboard | the console offers the approval prompt only, no shell |

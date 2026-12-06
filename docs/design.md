@@ -54,7 +54,7 @@ The receiver runs on the computer that creates the keys: `nexus-seed create` sta
 
 - Its certificate is created for the computer's address, which is written on each key. Keys only work while the computer keeps that address; when it changes, a new certificate is created and the previous keys stop working.
 - It listens on the port of every key, and accepts a key's requests on that port only.
-- On approval, it sends the controller's public SSH key to the seed, and records the machine's host key. The controller's key is created once, in `local_resources/controller/`, with an SSH client configuration and the `known_hosts` file.
+- On approval, it sends the controller's public SSH key to the seed, with a random SSH port, and records the machine's port and host key. The controller's key is created once, in `local_resources/controller/`, with an SSH client configuration that reads these ports and host keys.
 
 ## Boot sequence
 
@@ -89,7 +89,7 @@ Firewall (`nftables`): everything is blocked except what is listed.
 
 | Direction | Before approval | After approval |
 |---|---|---|
-| Inbound | replies to established connections, required DHCP and ICMP | adds SSH from the controller only |
+| Inbound | replies to established connections, required DHCP and ICMP | adds SSH from the controller only, on a random port |
 | Outbound | DHCP, DNS, NTP, and the receiver: its address and the key's port only | adds HTTP and HTTPS, for your tool to install packages |
 
 - A single `seed` account with passwordless `sudo`, reachable only with the controller's key.
