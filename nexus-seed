@@ -70,6 +70,10 @@ readonly NAME_LENGTH=6
 readonly CACHE_DIR="$SCRIPT_DIR/local_resources/cache"
 readonly SEEDS_DIR="$SCRIPT_DIR/local_resources/seeds"
 
+# Checksum and size of what was written to each key, one file per key, so the
+# key can be checked later with verify.
+readonly CHECKSUMS_DIR="$SCRIPT_DIR/local_resources/checksums"
+
 # The receiver runs on the computer that creates the keys. Its data (HTTPS
 # certificate, key secrets, approved machines) stays in local_resources/.
 readonly RECEIVER_PROGRAM="$SCRIPT_DIR/receiver/nexus-seed-receiver"
@@ -94,6 +98,14 @@ PACKAGES_DIR=""
 # ISO left for the user to write to a key, removed on exit; set by
 # wait_for_manual_write.
 MANUAL_ISO=""
+
+# SHA-256 checksum of the ISO being written, set by cmd_create.
+ISO_SHA256=""
+
+# USB key chosen by the user, set by choose_usb_key: device (empty when the
+# user writes the key themselves) and description.
+KEY_DEVICE=""
+KEY_DESCRIPTION=""
 
 # IPv4 address at which seeds reach the receiver, set by set_receiver_address.
 RECEIVER_ADDRESS=""
@@ -159,6 +171,7 @@ Commands:
   receiver       Start the receiver, for the keys already created
   remove         Remove keys from the receiver: machines booted with them
                  are refused
+  verify         Check that a key was not modified since it was written
 
 Options:
   -h, --help     Show this help
@@ -221,8 +234,21 @@ usage_remove() {
 Usage: $SCRIPT_NAME remove [options]
 
 List the keys created on this computer, and remove the ones you choose
-from the receiver, with their TOTP secrets. Machines booted with a removed
+from the receiver, with their TOTP secrets and checksums. Machines booted with a removed
 key are refused, even by a receiver already running.
+
+Options:
+  -h, --help     Show this help
+EOF
+}
+
+usage_verify() {
+    cat <<EOF
+Usage: $SCRIPT_NAME verify [options]
+
+Check that a USB key created on this computer was not modified since it was
+written: read it back and compare it with the checksum recorded when it was
+created. Do it before reusing a key that left your hands.
 
 Options:
   -h, --help     Show this help
@@ -947,12 +973,73 @@ unmount_disk() {
     esac
 }
 
+# Let the user choose a USB key, and set KEY_DEVICE and KEY_DESCRIPTION.
+# With "manual", also offer to write the ISO with another tool: KEY_DEVICE is
+# then empty. Fails when the user quits. Arguments: question, [manual].
+choose_usb_key() {
+    local question="$1" manual="${2:-}"
+    local keys count choice line letters
+
+    letters="r${manual:+/m}/q"
+    while :; do
+        keys="$(list_usb_keys)"
+        count=0
+        info ""
+        if [ -z "$keys" ]; then
+            info "No USB key found."
+            info "  r) Look again, after plugging a key in"
+        else
+            info "USB keys:"
+            while read -r line; do
+                count=$((count + 1))
+                info "  $count) $line"
+            done <<<"$keys"
+            info "  r) Look again"
+        fi
+        if [ -n "$manual" ]; then
+            info "  m) Write the ISO to a key myself"
+        fi
+        info "  q) Quit"
+        if [ "$count" -eq 0 ]; then
+            printf 'Choice? [%s] ' "$letters"
+        else
+            printf '%s [1-%s/%s] ' "$question" "$count" "$letters"
+        fi
+        read -r choice || choice="q"
+        case "$choice" in
+            "" | r | R)
+                continue
+                ;;
+            m | M)
+                if [ -n "$manual" ]; then
+                    KEY_DEVICE=""
+                    KEY_DESCRIPTION=""
+                    return 0
+                fi
+                ;;
+            q | Q)
+                return 1
+                ;;
+            *[!0-9]*) ;;
+            *)
+                if [ "$choice" -ge 1 ] && [ "$choice" -le "$count" ]; then
+                    line="$(sed -n "${choice}p" <<<"$keys")"
+                    KEY_DEVICE="${line%% *}"
+                    KEY_DESCRIPTION="${line#* }"
+                    return 0
+                fi
+                ;;
+        esac
+        info "Invalid choice: $choice"
+    done
+}
+
 # Write the ISO to a USB key: one found and chosen by the user, or written by
 # the user with another tool. Never returns without a written key: the user
 # can only quit. Arguments: ISO.
 write_key() {
     local iso="$1"
-    local keys count choice line device description
+    local choice
 
     if in_wsl; then
         info ""
@@ -962,56 +1049,18 @@ write_key() {
     fi
 
     while :; do
-        keys="$(list_usb_keys)"
-        info ""
-        if [ -z "$keys" ]; then
-            info "No USB key found."
-            info "  r) Look again, after plugging a key in"
-            info "  m) Write the ISO to a key myself"
-            info "  q) Quit"
-            printf 'Choice? [r/m/q] '
-        else
-            info "USB keys:"
-            count=0
-            while read -r line; do
-                count=$((count + 1))
-                info "  $count) $line"
-            done <<<"$keys"
-            info "  r) Look again"
-            info "  m) Write the ISO to a key myself"
-            info "  q) Quit"
-            printf 'Write the seed to which key? [1-%s/r/m/q] ' "$count"
+        if ! choose_usb_key "Write the seed to which key?" manual; then
+            die "cancelled: no key was written."
         fi
-        read -r choice || choice="q"
-        case "$choice" in
-            "" | r | R)
-                continue
-                ;;
-            m | M)
-                wait_for_manual_write "$iso"
-                return 0
-                ;;
-            q | Q)
-                die "cancelled: no key was written."
-                ;;
-            *[!0-9]*)
-                info "Invalid choice: $choice"
-                continue
-                ;;
-        esac
-        if [ -z "$keys" ] || [ "$choice" -lt 1 ] || [ "$choice" -gt "$count" ]; then
-            info "Invalid choice: $choice"
-            continue
+        if [ -z "$KEY_DEVICE" ]; then
+            wait_for_manual_write "$iso"
+            return 0
         fi
-        line="$(sed -n "${choice}p" <<<"$keys")"
-        device="${line%% *}"
-        description="${line#* }"
-
-        printf 'All data on %s (%s) will be erased. Continue? [y/N] ' "$device" "$description"
+        printf 'All data on %s (%s) will be erased. Continue? [y/N] ' "$KEY_DEVICE" "$KEY_DESCRIPTION"
         read -r choice || choice=""
         case "$choice" in
             y | Y | yes | Yes | YES)
-                write_device "$iso" "$device"
+                write_device "$iso" "$KEY_DEVICE"
                 return 0
                 ;;
         esac
@@ -1054,20 +1103,87 @@ progress() {
     printf '\r  %-9s %3d%%' "$1" $(($2 * 100 / $3)) >&2
 }
 
+# Print the raw device of a disk: on macOS, rdisk is much faster and bypasses
+# the cache. Arguments: device.
+raw_device() {
+    if [ "$(uname -s)" = "Darwin" ]; then
+        printf '%s\n' "${1/\/dev\/disk//dev/rdisk}"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+# Print the SHA-256 checksum of the first bytes of a disk, read bypassing the
+# cache, with a progress. Arguments: device, size in bytes.
+device_checksum() {
+    local raw size="$2" bs total step i n
+    local block=4194304 read_options=""
+
+    raw="$(raw_device "$1")"
+    if [ "$(uname -s)" != "Darwin" ]; then
+        read_options="iflag=direct"
+    fi
+    # Read exactly the size given, in the largest blocks that divide it (up to
+    # 4 MiB), 4 MiB at a time.
+    bs=512
+    while [ $((size % (bs * 2))) -eq 0 ] && [ "$bs" -lt "$block" ]; do
+        bs=$((bs * 2))
+    done
+    total=$((size / bs))
+    step=$((block / bs))
+    # $read_options may be empty: word splitting is intended.
+    # shellcheck disable=SC2086
+    if ! {
+        i=0
+        while [ "$i" -lt "$total" ]; do
+            n="$step"
+            if [ $((i + n)) -gt "$total" ]; then
+                n=$((total - i))
+            fi
+            as_root dd if="$raw" bs="$bs" skip="$i" count="$n" $read_options 2>/dev/null || exit 1
+            i=$((i + n))
+            progress "Checking" "$i" "$total"
+        done
+    } | sha256_stdin; then
+        printf '\n' >&2
+        return 1
+    fi
+    printf '\n' >&2
+}
+
+# Offer to eject a key. Arguments: device.
+offer_eject() {
+    local choice
+    info ""
+    printf 'Eject the key? [Y/n] '
+    read -r choice || choice=""
+    case "$choice" in
+        n | N | no | No | NO)
+            return 0
+            ;;
+    esac
+    if [ "$(uname -s)" = "Darwin" ]; then
+        if ! diskutil eject "$1" >/dev/null 2>&1; then
+            info "Cannot eject $1: eject it from the Finder before unplugging it."
+            return 0
+        fi
+    else
+        unmount_disk "$1"
+        sync
+    fi
+    info "You can now unplug the key safely."
+}
+
 # Write the ISO to a device, read it back and compare: a failed write is
 # reported at once. Then offer to eject it. Arguments: ISO, device.
 write_device() {
     local iso="$1" device="$2"
-    local choice raw size blocks bs total step i n expected actual
-    local block=4194304 write_options="" read_options=""
+    local raw size blocks i actual
+    local block=4194304 write_options=""
 
-    # On macOS, the raw device (rdisk) is much faster and bypasses the cache.
-    raw="$device"
-    if [ "$(uname -s)" = "Darwin" ]; then
-        raw="${device/\/dev\/disk//dev/rdisk}"
-    else
+    raw="$(raw_device "$device")"
+    if [ "$(uname -s)" != "Darwin" ]; then
         write_options="conv=fsync"
-        read_options="iflag=direct"
     fi
     size="$(file_size "$iso")"
 
@@ -1103,56 +1219,23 @@ write_device() {
     printf '\n' >&2
     sync
 
-    # Read back exactly the size of the ISO, in the largest blocks that divide
-    # it (up to 4 MiB), bypassing the cache, 4 MiB at a time.
-    bs=512
-    while [ $((size % (bs * 2))) -eq 0 ] && [ "$bs" -lt "$block" ]; do
-        bs=$((bs * 2))
-    done
-    total=$((size / bs))
-    step=$((block / bs))
-    expected="$(sha256_stdin <"$iso")"
     unmount_disk "$device"
-    # shellcheck disable=SC2086
-    if ! {
-        i=0
-        while [ "$i" -lt "$total" ]; do
-            n="$step"
-            if [ $((i + n)) -gt "$total" ]; then
-                n=$((total - i))
-            fi
-            as_root dd if="$raw" bs="$bs" skip="$i" count="$n" $read_options 2>/dev/null || exit 1
-            i=$((i + n))
-            progress "Checking" "$i" "$total"
-        done
-    } | sha256_stdin >"$WORK_DIR/written.sha256"; then
-        printf '\n' >&2
+    if ! actual="$(device_checksum "$device" "$size")"; then
         die "cannot read the key back. Write it again."
     fi
-    printf '\n' >&2
-    actual="$(cat "$WORK_DIR/written.sha256")"
-    if [ "$actual" != "$expected" ]; then
+    if [ "$actual" != "$ISO_SHA256" ]; then
         die "the key does not match the ISO: the write failed. Try again, or use another key."
     fi
-
     info ""
-    printf 'The key is ready. Eject it? [Y/n] '
-    read -r choice || choice=""
-    case "$choice" in
-        n | N | no | No | NO)
-            return 0
-            ;;
-    esac
-    if [ "$(uname -s)" = "Darwin" ]; then
-        if ! diskutil eject "$device" >/dev/null 2>&1; then
-            info "Cannot eject $device: eject it from the Finder before unplugging it."
-            return 0
-        fi
-    else
-        unmount_disk "$device"
-        sync
-    fi
-    info "You can now unplug the key safely."
+    info "The key is ready."
+    offer_eject "$device"
+}
+
+# Print the volume name of the ISO written on a disk (NEXUS_<key name> for a
+# seed), read from its primary volume descriptor. Arguments: device.
+volume_name() {
+    as_root dd if="$(raw_device "$1")" bs=2048 skip=16 count=1 2>/dev/null |
+        dd bs=1 skip=40 count=32 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9_'
 }
 
 # --------------------------------------------------------------------------
@@ -1272,7 +1355,7 @@ run_receiver() {
 # --------------------------------------------------------------------------
 
 cmd_create() {
-    local address=""
+    local address="" size
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --receiver)
@@ -1320,9 +1403,13 @@ cmd_create() {
     build_overlay "$WORK_DIR/nexus-seed.apkovl.tar.gz"
     build_iso "$WORK_DIR/nexus-seed.apkovl.tar.gz" "$WORK_DIR/$SEED_NAME.iso"
 
+    ISO_SHA256="$(sha256_stdin <"$WORK_DIR/$SEED_NAME.iso")"
+    size="$(file_size "$WORK_DIR/$SEED_NAME.iso")"
     write_key "$WORK_DIR/$SEED_NAME.iso"
 
     register_key
+    mkdir -p "$CHECKSUMS_DIR"
+    printf '%s %s\n' "$ISO_SHA256" "$size" >"$CHECKSUMS_DIR/$SEED_NAME"
 
     info ""
     info "Key name: $SEED_NAME. Write it on the key."
@@ -1436,10 +1523,61 @@ cmd_remove() {
             ;;
     esac
     for name in $names; do
-        rm -f "$RECEIVER_DIR/keys/$name.json"
+        rm -f "$RECEIVER_DIR/keys/$name.json" "$CHECKSUMS_DIR/$name"
         info "Removed $name."
     done
     info "Delete their entries from your authenticator app: nexus-seed: ${names// /, }."
+}
+
+cmd_verify() {
+    local label name expected size actual
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -h | --help)
+                usage_verify
+                return 0
+                ;;
+            *)
+                usage_error "verify: unknown option '$1'"
+                ;;
+        esac
+    done
+
+    if [ ! -t 0 ]; then
+        die "verify needs an interactive terminal, to choose the key."
+    fi
+    if in_wsl; then
+        die "WSL cannot see USB keys: a key cannot be checked from WSL."
+    fi
+    if ! choose_usb_key "Check which key?"; then
+        die "cancelled: no key was checked."
+    fi
+    if [ "$(id -u)" -ne 0 ]; then
+        sudo -v || die "sudo is needed to read the key."
+    fi
+    unmount_disk "$KEY_DEVICE"
+
+    label="$(volume_name "$KEY_DEVICE" || true)"
+    case "$label" in
+        NEXUS_*) name="${label#NEXUS_}" ;;
+        *) die "$KEY_DEVICE is not a nexus-seed key." ;;
+    esac
+    if [ ! -f "$CHECKSUMS_DIR/$name" ]; then
+        die "no checksum recorded for key $name: it was created on another computer, removed, or before verify existed. Create a new key."
+    fi
+    read -r expected size <"$CHECKSUMS_DIR/$name"
+
+    info ""
+    info "Checking key $name..."
+    if ! actual="$(device_checksum "$KEY_DEVICE" "$size")"; then
+        die "cannot read the key."
+    fi
+    if [ "$actual" != "$expected" ]; then
+        die "key $name was MODIFIED since it was written. Do not boot any machine with it: remove it with '$SCRIPT_NAME remove' and discard the USB key."
+    fi
+    info "Key $name is unchanged since it was written."
+    offer_eject "$KEY_DEVICE"
 }
 
 main() {
@@ -1455,6 +1593,10 @@ main() {
         remove)
             shift
             cmd_remove "$@"
+            ;;
+        verify)
+            shift
+            cmd_verify "$@"
             ;;
         -h | --help | help)
             usage
