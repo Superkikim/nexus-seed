@@ -17,7 +17,7 @@ Terms such as seed, receiver and controller are defined in the [glossary](glossa
 
 ## Base image
 
-The official Alpine Linux `standard` image for x86_64 (about 400 MB), checked against its signature. The seed is temporary, so the distribution matters little; Alpine was chosen because it is small, and designed to boot from removable media, run from memory, and load a configuration overlay (`apkovl`) at boot. The seed's additions go into that overlay: the system itself is not rebuilt. The image should include the drivers and firmware of Alpine's standard kernel, so the seed boots on as much hardware as possible; network cards that need firmware are still to be tested (see [below](#still-to-validate)).
+The official Alpine Linux `standard` image for x86_64 (about 400 MB), checked against its signature. The seed is temporary, so the distribution matters little; Alpine was chosen because it is small, and designed to boot from removable media, run from memory, and load a configuration overlay (`apkovl`) at boot. The seed's additions go into that overlay: the system itself is not rebuilt. It uses Alpine's standard kernel and its drivers, so the seed boots on as much hardware as possible.
 
 Added to the image:
 
@@ -107,11 +107,3 @@ See [security](security.md#remaining-risks).
 The seed's job ends when SSH is open. Recommended enrolment, handled by the user's tool: connect with the controller's key, install a key dedicated to this machine, check that the new connection works, and only then remove the first key. A rebooted seed starts over.
 
 Installing to disk is never triggered by the approval alone.
-
-## Still to validate
-
-- Network card support on real hardware: drivers and firmware. Test cards that need firmware and cards that do not. Some drivers work without their firmware, so check the kernel messages (`dmesg`) for a firmware loading error, not only that the network comes up.
-
-## Open questions
-
-- Removing the key right after boot: Alpine runs from memory, but may load drivers and firmware from the key later (`modloop`). Until this is tested, the key stays plugged in until your tool has finished. Copying them to memory at boot would let it move to the next machine right away.
