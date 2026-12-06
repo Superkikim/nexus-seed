@@ -254,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
         print(flush=True)
         for line in details(request) + [
                 "", "Record        " + shorten(record), "",
-                "Connect from this computer, in the nexus-seed folder:",
+                "Open a terminal in the nexus-seed folder on this computer and use this command to connect:",
                 "  ssh -F %s %s" % (shorten(self.controller_dir / "ssh_config"), client)]:
             print(("              " + line).rstrip(), flush=True)
         print(flush=True)
