@@ -114,9 +114,7 @@ Handled on installed systems, not by the seed: a rescue access for when the cont
 
 ## To validate with a prototype
 
-- Opening SSH after approval, and connecting from the controller.
 - Network card support on real hardware: drivers and firmware. Test cards that need firmware and cards that do not. Some drivers work without their firmware, so check the kernel messages (`dmesg`) for a firmware loading error, not only that the network comes up.
-- Booting the modified ISO in BIOS (UEFI works).
 
 ## Open questions
 

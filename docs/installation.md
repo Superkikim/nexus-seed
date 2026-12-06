@@ -7,11 +7,11 @@ To create a key:
 | Platform | Supported | Tested |
 |---|---|---|
 | macOS (Intel or Apple Silicon) with Homebrew | yes | yes |
-| Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes | `apt-get` (Debian) |
+| Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes | `pacman` (Manjaro) |
 | Windows, through WSL ([see below](#windows-wsl)) | yes | yes |
 | Windows, in Git Bash, PowerShell or the command prompt | no | |
 
-Machines booted with the seed: x86_64, BIOS or UEFI.
+Machines booted with the seed: x86_64, BIOS or UEFI. Tested on a physical machine (UEFI) and in a virtual machine (BIOS and UEFI).
 
 ## Getting nexus-seed
 
