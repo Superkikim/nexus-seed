@@ -56,7 +56,7 @@ On approval, the receiver:
 - records the machine's host key for its address in `local_resources/controller/known_hosts`;
 - shows the machine's description and the command to connect to it.
 
-The seed then opens SSH to the `controller` address only, for the `seed` account with the `ssh_authorized_key` only.
+The seed then accepts SSH connections from the `controller` address only, to the `seed` account with the `ssh_authorized_key` only.
 
 ## Boot notice
 

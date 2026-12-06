@@ -63,7 +63,7 @@ It also checks a key you wrote yourself. It cannot run in WSL, which does not se
 2. Plug the network cable and the USB key into a machine, and power it on.
 3. Choose the USB key in the boot menu (often `F11` or `F12`).
 4. The receiver prints that the machine has booted. The screen shows the key's name, the machine's address and whether the receiver was reached, and asks for a code. Type the current code for that key from your authenticator app.
-5. The screen shows `APPROVED` and opens SSH, or shows why the code was refused and asks again. The receiver shows the machine's description and the command to connect to it.
+5. The screen shows `APPROVED` and accepts SSH connections from the controller, or shows why the code was refused and asks again. The receiver shows the machine's description and the command to connect to it.
 6. Move the USB key to the next machine.
 
 ## Connecting to a machine

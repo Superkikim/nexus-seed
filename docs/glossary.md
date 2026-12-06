@@ -9,5 +9,5 @@
 - **Operator**: the person on site who boots the machines and types the approval codes.
 - **Overlay**: the files `nexus-seed` adds to the base image: the seed's scripts, its configuration and a few packages. Alpine loads them at boot (`apkovl`), so the system itself is not rebuilt.
 - **Receiver**: the HTTPS service that seeds contact at boot, run by `nexus-seed` on the computer that creates the keys. It holds the TOTP secret of each key, checks the code typed by the operator, records the machine description, and answers with the controller's public SSH key, or a refusal. Often the same machine as the controller.
-- **Seed**: the live system on the key, which boots a machine, asks for approval and opens SSH to the controller. It is never installed, and runs from memory.
+- **Seed**: the live system on the key, which boots a machine, asks for approval and accepts SSH connections from the controller. It is never installed, and runs from memory.
 - **TOTP**: time-based one-time password, a 6-digit code that changes every 30 seconds, computed from a secret shared by the receiver and the authenticator app.
