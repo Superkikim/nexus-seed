@@ -84,6 +84,8 @@ ansible all -i 192.0.2.50, -u seed -b --ssh-common-args "-F local_resources/cont
 
 Then it takes over: see the [design](design.md#after-approval).
 
+The controller reaches the machine at the address its request came from. If the machine is behind NAT, the receiver warns that SSH will not work as is, instead of showing the command.
+
 ## Working by hand
 
 Connected over SSH, you can do anything with `sudo`. Any Alpine package can be installed, from Alpine's online repositories:

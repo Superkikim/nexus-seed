@@ -17,12 +17,12 @@ Terms such as seed, receiver and controller are defined in the [glossary](glossa
 
 ## Base image
 
-The official Alpine Linux `standard` image for x86_64 (about 400 MB), checked against its signature. The seed is temporary, so the distribution matters little; Alpine was chosen because it is small, and designed to boot from removable media, run from memory, and load a configuration overlay (`apkovl`) at boot. The seed's additions go into that overlay: the system itself is not rebuilt. The image should include the drivers and firmware of Alpine's standard kernel, so the seed boots on as much hardware as possible; this is still to be confirmed on real hardware (see [below](#to-validate-with-a-prototype)).
+The official Alpine Linux `standard` image for x86_64 (about 400 MB), checked against its signature. The seed is temporary, so the distribution matters little; Alpine was chosen because it is small, and designed to boot from removable media, run from memory, and load a configuration overlay (`apkovl`) at boot. The seed's additions go into that overlay: the system itself is not rebuilt. The image should include the drivers and firmware of Alpine's standard kernel, so the seed boots on as much hardware as possible; network cards that need firmware are still to be tested (see [below](#still-to-validate)).
 
 Added to the image:
 
 - **The overlay**: the files of the [`seed/`](../seed) folder (approval prompt, firewall, console and service settings), the key's configuration, and the list of services to start. It is packed in a second initramfs, which the boot loader loads from the key with Alpine's, and a boot option tells Alpine to take it from there: an overlay left on a disk of the machine is never used. The key's volume is named `NEXUS_<name>`.
-- **The packages the seed installs at boot**, with all their dependencies, from Alpine's repositories: `nftables`, `dhcpcd`, `openssh-server` and `sudo`, about 7 MB. They are on the key, so the seed needs no network to install them, and the firewall is in place before the network comes up. Alpine checks them against its signed indexes at boot.
+- **The packages the seed installs at boot**, with all their dependencies, from Alpine's repositories: `nftables`, `dhcpcd`, `openssh-server`, `sudo` and `wget`, about 7 MB. They are on the key, so the seed needs no network to install them, and the firewall is in place before the network comes up. Alpine checks them against its signed indexes at boot.
 
 `sudo` is for the `seed` account. Alpine provides `doas` instead, but `sudo` is what most tools expect by default, Ansible included. The `doas-sudo-shim` package, which provides a `sudo` command on top of `doas`, refuses options that Ansible passes by default (`-H`, `-S`).
 
@@ -62,7 +62,7 @@ The order matters. If a step fails, the following ones do not run and the machin
 
 1. Lock root's password and load the firewall: nothing inbound.
 2. Bring up the network (DHCP), outbound only. It never starts if step 1 failed: the console then says so.
-3. Tell the receiver that the machine has booted, over HTTPS, checking its certificate. The receiver shows it. The console asks for the code only once the receiver is reached; otherwise it shows why, and tries again on request.
+3. Tell the receiver that the machine has booted, over HTTPS, checking its certificate. The receiver shows it. If it cannot be reached, the console shows why and what to check, and tries again on request: no code is asked.
 4. Show the key's name and ask for the approval code on the console.
 5. Send the code and the machine record to the receiver.
 6. Rejected: show `REJECTED` and ask again. Approved: show `APPROVED` and the machine's address.
@@ -79,7 +79,7 @@ The receiver checks the code against the TOTP secret of the key that sent it.
 - A code only approves the request that carried it.
 - After 3 failures in a row for a key, the receiver refuses its requests for 60 seconds.
 - The current code can approve several machines within its 30-second window, so an operator does not wait between servers. The previous and next codes are accepted too, for small clock differences.
-- The receiver's clock must be right; the seed's clock does not matter.
+- The receiver's clock must be right. The machine's clock only needs to be later than the key's creation, for the receiver's certificate to be accepted; otherwise the console says so.
 
 The [approval request](approval.md) carries a description of the machine and the SSH host key generated at boot, so the controller can verify the machine it connects to.
 
@@ -108,11 +108,7 @@ The seed's job ends when SSH is open. Recommended enrolment, handled by the user
 
 Installing to disk is never triggered by the approval alone.
 
-## Outside the seed
-
-Handled on installed systems, not by the seed: a rescue access for when the controller is unavailable. Offer two options, SSH key with TOTP, or a FIDO2 hardware key.
-
-## To validate with a prototype
+## Still to validate
 
 - Network card support on real hardware: drivers and firmware. Test cards that need firmware and cards that do not. Some drivers work without their firmware, so check the kernel messages (`dmesg`) for a firmware loading error, not only that the network comes up.
 

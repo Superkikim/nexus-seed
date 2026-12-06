@@ -7,7 +7,7 @@ To create a key:
 | Platform | Supported | Tested |
 |---|---|---|
 | macOS (Intel or Apple Silicon) with Homebrew | yes | yes |
-| Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes | `pacman` (Manjaro) |
+| Linux with `apt-get`, `dnf`, `pacman` or `zypper` | yes | `apt-get` (Debian), `pacman` (Manjaro) |
 | Windows, through WSL ([see below](#windows-wsl)) | yes | yes |
 | Windows, in Git Bash, PowerShell or the command prompt | no | |
 

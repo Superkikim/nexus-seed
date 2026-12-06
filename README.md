@@ -2,7 +2,7 @@
 
 A hardened, bootable Alpine Linux USB seed that brings bare-metal machines under the control of your automation tool.
 
-> **Status:** under development (0.1.0). `nexus-seed create` writes a seed to a USB key and starts the receiver, which checks the codes typed on the machines. Approved machines accept SSH connections from the controller. Platforms are listed as tested once validated: see [installation](docs/installation.md#supported-platforms).
+> **Status:** 0.1.0, the first version. `nexus-seed create` writes a seed to a USB key and starts the receiver, which checks the codes typed on the machines. Approved machines accept SSH connections from the controller. Tested platforms are listed in [installation](docs/installation.md#supported-platforms).
 
 ## How it works
 

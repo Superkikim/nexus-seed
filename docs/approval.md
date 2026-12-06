@@ -24,7 +24,7 @@ When the operator types the code, the seed sends this request to the receiver. I
     "cpu": { "model": "...", "cores": 16, "threads": 32 },
     "memory_bytes": 68719476736,
     "interfaces": [
-      { "name": "enp1s0", "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.0.2.50", "link": "up", "driver": "igb" }
+      { "name": "eth0", "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.0.2.50", "link": "up", "driver": "igb" }
     ],
     "disks": [
       { "name": "nvme0n1", "model": "...", "serial": "...", "size_bytes": 2000398934016, "usb": false }
@@ -54,7 +54,7 @@ On approval, the receiver:
 
 - saves the request, with the machine's address and the approval time, in `local_resources/receiver/machines/<key>-<time>.json`, for your tool to read;
 - records the machine's host key for its address in `local_resources/controller/known_hosts`;
-- shows the machine's description and the command to connect to it.
+- shows the machine's description and the command to connect to it, or a warning when the machine is behind NAT: its own addresses do not include the one its request came from, so the controller cannot reach it directly.
 
 The seed then accepts SSH connections from the `controller` address only, to the `seed` account with the `ssh_authorized_key` only.
 
