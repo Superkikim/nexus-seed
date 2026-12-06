@@ -138,13 +138,16 @@ post() {
 		"$RECEIVER_URL/$1"
 }
 
-# Tell the receiver that this machine has booted. Sets RECEIVER_STATE.
+# Tell the receiver that this machine has booted. Returns 0 if it was
+# reached, 1 if it refused this key, 2 if its certificate was rejected, 3 if
+# it cannot be reached.
 announce() {
 	post boot ""
 	case $? in
-		0) RECEIVER_STATE="reached" ;;
-		8) RECEIVER_STATE="refused this key (unknown or revoked)" ;;
-		*) RECEIVER_STATE="not reachable at $RECEIVER_ADDRESS:$RECEIVER_PORT" ;;
+		0) return 0 ;;
+		8) return 1 ;;
+		5) return 2 ;; # wget: SSL verification failure
+		*) return 3 ;;
 	esac
 }
 
@@ -251,16 +254,49 @@ done
 # checked against it. Best effort, in the background.
 ntpd -n -q -p pool.ntp.org >/dev/null 2>&1 &
 
-RECEIVER_STATE=""
+# No code is asked until the receiver is reached: it checks the code.
 while :; do
-	if [ "$RECEIVER_STATE" != "reached" ]; then
-		header
-		printf 'Contacting the receiver...\n'
-		announce
-	fi
+	header
+	printf 'Contacting the receiver at %s:%s...\n' "$RECEIVER_ADDRESS" "$RECEIVER_PORT"
+	announce
+	case $? in
+		0) break ;;
+		1)
+			header
+			printf 'ERROR: the receiver refused this key: it was removed, or the\n'
+			printf 'receiver was set up again.\n\n'
+			printf 'Create a new key.\n'
+			halt_here
+			;;
+		2)
+			header
+			printf 'Network:\n%s\n\n' "$(addresses)"
+			printf 'ERROR: the receiver at %s:%s was reached, but its certificate\n' \
+				"$RECEIVER_ADDRESS" "$RECEIVER_PORT"
+			printf 'is not accepted.\n\n'
+			printf 'Check the clock of this machine: %s (UTC).\n' "$(date -u '+%Y-%m-%d %H:%M')"
+			printf 'If it is wrong, set it in the firmware setup (BIOS/UEFI), then restart.\n'
+			printf 'Otherwise, the receiver was set up again: create a new key.\n\n'
+			;;
+		*)
+			header
+			printf 'Network:\n%s\n\n' "$(addresses)"
+			printf 'ERROR: the receiver cannot be reached at %s:%s.\n\n' \
+				"$RECEIVER_ADDRESS" "$RECEIVER_PORT"
+			printf 'Check that:\n'
+			printf '  - the receiver is running on the computer that created this key;\n'
+			printf '  - this machine is on a network from which that computer can be reached;\n'
+			printf '  - that computer still has the address %s.\n\n' "$RECEIVER_ADDRESS"
+			;;
+	esac
+	printf 'Press Enter to try again.'
+	read -r _ || sleep 5
+done
+
+while :; do
 	header
 	printf 'Network:\n%s\n\n' "$(addresses)"
-	printf 'Receiver: %s\n\n' "$RECEIVER_STATE"
+	printf 'Receiver: reached\n\n'
 	printf 'Approval code: '
 	read -r code || code=""
 	case "$code" in
