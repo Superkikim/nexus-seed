@@ -212,9 +212,10 @@ checks the codes typed on the machines booted with the key.
   4. Download the packages added to the seed, with their dependencies.
   5. Build the seed's ISO, with the receiver's address and certificate.
   6. Write it to a USB key you choose and confirm, then read it back to
-     check it. Internal disks are never offered. You can instead write the
-     ISO yourself, with a tool such as balenaEtcher (always in WSL, which
-     does not see USB keys): it waits until you say the key is written.
+     check it. Internal disks are never offered, but external disks can
+     be: the one you choose is erased. You can instead write the ISO
+     yourself, with a tool such as balenaEtcher (always in WSL, which does
+     not see USB keys): it waits until you say the key is written.
   7. Create the key's TOTP secret and show it as a QR code, to scan with
      an authenticator app. It is shown only once: once you confirm it is
      scanned, the screen is cleared.
