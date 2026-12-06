@@ -1374,7 +1374,9 @@ register_key() {
     hide_screen
 }
 
-# Run the receiver in the foreground, until Ctrl-C.
+# Run the receiver in the foreground, until Ctrl-C. Once it is ready, it
+# prints the reminders given, then one to lock the screen.
+# Arguments: reminders.
 run_receiver() {
     info ""
     info "Boot a machine on the key, then type the code shown by your app."
@@ -1385,7 +1387,8 @@ run_receiver() {
     info ""
     # Ctrl-C stops the receiver, not this script's cleanup.
     trap - INT TERM
-    python3 "$RECEIVER_PROGRAM" serve "$RECEIVER_DIR" "$RECEIVER_ADDRESS" "$CONTROLLER_DIR" || true
+    python3 "$RECEIVER_PROGRAM" serve "$RECEIVER_DIR" "$RECEIVER_ADDRESS" "$CONTROLLER_DIR" "$@" \
+        "Lock your screen whenever you step away from this computer." || true
     trap 'exit 130' INT TERM
 }
 
@@ -1450,9 +1453,9 @@ cmd_create() {
     mkdir -p "$CHECKSUMS_DIR"
     printf '%s %s\n' "$ISO_SHA256" "$size" >"$CHECKSUMS_DIR/$SEED_NAME"
 
-    info "Key $SEED_NAME is ready and registered. Write its name on the key."
+    info "Key $SEED_NAME is ready and registered."
 
-    run_receiver
+    run_receiver "Label the USB key with its name: $SEED_NAME."
 }
 
 cmd_receiver() {

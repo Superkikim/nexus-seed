@@ -6,8 +6,9 @@ Python 3 standard library only. Started by nexus-seed:
     nexus-seed-receiver pick-port                   print a random free port
     nexus-seed-receiver list-keys DATA_DIR          print the keys and their creation dates
     nexus-seed-receiver add-key DATA_DIR NAME PORT  create a key's TOTP secret, print its otpauth URI
-    nexus-seed-receiver serve DATA_DIR ADDRESS CONTROLLER_DIR
-                                                    listen on the port of every key
+    nexus-seed-receiver serve DATA_DIR ADDRESS CONTROLLER_DIR [REMINDER...]
+                                                    listen on the port of every key,
+                                                    then print the reminders
 
 Each key has its own random port: the receiver only accepts a key's
 requests on that port.
@@ -257,7 +258,7 @@ def shorten(path):
         return str(path)
 
 
-def serve(data_dir, address, controller_dir):
+def serve(data_dir, address, controller_dir, reminders):
     """Listen on the port of every key, until Ctrl-C."""
     Handler.data_dir = data_dir
     Handler.controller_dir = controller_dir
@@ -287,6 +288,10 @@ def serve(data_dir, address, controller_dir):
 
     log("Receiver ready. Press Ctrl-C to stop.")
     print(flush=True)
+    if reminders:
+        for reminder in reminders:
+            print("          %s" % reminder, flush=True)
+        print(flush=True)
     try:
         threading.Event().wait()
     except KeyboardInterrupt:
@@ -311,8 +316,8 @@ def main(args):
         list_keys(Path(args[1]))
     elif len(args) == 4 and args[0] == "add-key":
         add_key(Path(args[1]), args[2], int(args[3]))
-    elif len(args) == 4 and args[0] == "serve":
-        serve(Path(args[1]), args[2], Path(args[3]))
+    elif len(args) >= 4 and args[0] == "serve":
+        serve(Path(args[1]), args[2], Path(args[3]), args[4:])
     else:
         sys.exit(__doc__)
 
