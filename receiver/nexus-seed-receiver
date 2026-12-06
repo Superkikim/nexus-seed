@@ -168,6 +168,21 @@ def details(request):
     return lines
 
 
+def connect(request, client, ssh_config):
+    """How to connect to an approved machine: the command, or why it cannot work.
+    A machine that does not have the address its request came from is behind
+    network address translation (NAT): the controller cannot reach it."""
+    machine = request.get("machine") if isinstance(request.get("machine"), dict) else {}
+    addresses = [interface.get("ip") for interface in machine.get("interfaces") or []
+                 if isinstance(interface, dict) and interface.get("ip")]
+    if addresses and client not in addresses:
+        return ["Warning: the machine is behind NAT (its address: %s, seen as %s)."
+                % (", ".join(addresses), client),
+                "         The controller cannot reach it directly: SSH will not work as is."]
+    return ["Open a terminal in the nexus-seed folder on this computer and use this command to connect:",
+            "  ssh -F %s %s" % (ssh_config, client)]
+
+
 class Handler(BaseHTTPRequestHandler):
     data_dir = None
     controller_dir = None
@@ -252,10 +267,8 @@ class Handler(BaseHTTPRequestHandler):
         print(flush=True)
         log("APPROVED  key %s, machine %s" % (name, client))
         print(flush=True)
-        for line in details(request) + [
-                "", "Record        " + shorten(record), "",
-                "Open a terminal in the nexus-seed folder on this computer and use this command to connect:",
-                "  ssh -F %s %s" % (shorten(self.controller_dir / "ssh_config"), client)]:
+        for line in details(request) + ["", "Record        " + shorten(record), ""] + connect(
+                request, client, shorten(self.controller_dir / "ssh_config")):
             print(("              " + line).rstrip(), flush=True)
         print(flush=True)
         public_key = (self.controller_dir / "id_ed25519.pub").read_text().split()
