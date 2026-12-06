@@ -1317,8 +1317,8 @@ ensure_receiver_certificate() {
 }
 
 # Create the controller's SSH key, once, and an SSH client configuration
-# for the approved machines: account seed, this key, and the host keys
-# recorded by the receiver on approval.
+# for the approved machines: account seed, this key, and the SSH port and
+# host key of each machine, recorded by the receiver on approval.
 ensure_controller_key() {
     mkdir -p "$CONTROLLER_DIR"
     chmod 700 "$CONTROLLER_DIR"
@@ -1329,10 +1329,14 @@ ensure_controller_key() {
             die "cannot create the controller's SSH key"
         fi
     fi
-    touch "$CONTROLLER_DIR/known_hosts"
+    touch "$CONTROLLER_DIR/known_hosts" "$CONTROLLER_DIR/hosts"
     cat >"$CONTROLLER_DIR/ssh_config" <<EOF
 # SSH client configuration for the machines approved by the receiver,
 # written by nexus-seed. Usage: ssh -F $CONTROLLER_DIR/ssh_config ADDRESS
+
+# The SSH port of each machine, chosen at random on approval.
+Include "$CONTROLLER_DIR/hosts"
+
 Host *
     User seed
     IdentityFile "$CONTROLLER_DIR/id_ed25519"
