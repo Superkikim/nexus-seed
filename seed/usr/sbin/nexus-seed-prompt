@@ -6,7 +6,8 @@
 # Once the network is up, the seed tells the receiver it has booted, then
 # sends the code typed by the operator, with the machine's description and
 # its SSH host key. The receiver's certificate is on the key. Once approved,
-# the seed opens SSH to the controller only, with the controller's key only.
+# the seed accepts SSH connections from the controller only, with the
+# controller's key only.
 
 . /etc/nexus-seed/seed.conf
 
@@ -168,7 +169,7 @@ answer() {
 	sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p" "$RESPONSE" | head -n 1
 }
 
-# Open SSH to the controller named in the approval, for its key only, as the
+# Accept SSH from the controller named in the approval, with its key only, as the
 # seed account. Sets SSH_ERROR and returns 1 on failure.
 open_ssh() {
 	controller="$(answer controller)"
@@ -285,15 +286,14 @@ while :; do
 done
 
 header
-printf 'Opening SSH...\n'
+printf 'Starting SSH...\n'
 if open_ssh; then
 	header
 	printf 'APPROVED\n\nNetwork:\n%s\n\n' "$(addresses)"
-	printf 'SSH: open to the controller %s only, account seed.\n' "$CONTROLLER"
-	printf 'Host key: %s\n' "$(ssh-keygen -lf "$HOST_KEY.pub" | awk '{ print $2 }')"
+	printf 'SSH: accepts connections from the controller %s only, account seed.\n' "$CONTROLLER"
 else
 	header
-	printf 'APPROVED, but SSH is not open: %s\n' "$SSH_ERROR"
+	printf 'APPROVED, but SSH does not accept connections: %s\n' "$SSH_ERROR"
 	printf 'Create this key again.\n'
 fi
 halt_here

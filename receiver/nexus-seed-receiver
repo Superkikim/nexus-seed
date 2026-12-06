@@ -120,12 +120,6 @@ def size(value, unit, step):
     return "%.1f %s%s%s" % (value, prefixes[index], infix, unit)
 
 
-def fingerprint(public_key):
-    """The SHA256 fingerprint of an OpenSSH public key, as ssh-keygen -l shows it."""
-    blob = base64.b64decode(public_key.split()[1])
-    return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
-
-
 def details(request):
     """Lines describing an approved machine, for the receiver's output."""
     machine = request.get("machine")
@@ -151,8 +145,6 @@ def details(request):
                 [str(disk.get("name") or "-"), str(disk.get("model") or "-"),
                  size(disk.get("size_bytes"), "B", 1000),
                  "S/N " + str(disk.get("serial") or "-")] + (["USB"] if disk.get("usb") else []))))
-    if request.get("ssh_host_key"):
-        lines.append(("Host key", fingerprint(request["ssh_host_key"])))
     return lines
 
 
