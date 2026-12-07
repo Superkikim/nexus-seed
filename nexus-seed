@@ -64,21 +64,38 @@ readonly SEED_FILES_DIR="$SCRIPT_DIR/seed"
 readonly NAME_ALPHABET="23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 readonly NAME_LENGTH=6
 
-# Everything local is kept under local_resources/, ignored by Git.
-# Downloaded images and packages are kept in a folder of their own and
-# reused: old ones are deleted from it automatically.
-readonly CACHE_DIR="$SCRIPT_DIR/local_resources/cache"
-readonly SEEDS_DIR="$SCRIPT_DIR/local_resources/seeds"
-
-# Checksum and size of what was written to each key, one file per key, so the
-# key can be checked later with verify.
-readonly CHECKSUMS_DIR="$SCRIPT_DIR/local_resources/checksums"
-
-# The receiver runs on the computer that creates the keys. Its data (HTTPS
-# certificate, key secrets, approved machines) stays in local_resources/.
+# The receiver runs on the computer that creates the keys.
 readonly RECEIVER_PROGRAM="$SCRIPT_DIR/receiver/nexus-seed-receiver"
-readonly RECEIVER_DIR="$SCRIPT_DIR/local_resources/receiver"
-readonly CONTROLLER_DIR="$SCRIPT_DIR/local_resources/controller"
+
+# Everything local is kept in the data folder: local_resources/, ignored by
+# Git, unless --data-dir gives another one. Its subfolders are set by
+# set_data_paths. DATA_OPTION is the --data-dir option to repeat in the
+# commands suggested to the user, empty without it.
+DATA_DIR="$SCRIPT_DIR/local_resources"
+DATA_OPTION=""
+
+# Value of --data-dir, as given.
+DATA_DIR_ARGUMENT=""
+
+# Set with --once: the receiver stops after the first approved machine.
+# ONCE_DONE is set when it did, successfully.
+ONCE=""
+ONCE_DONE=""
+
+# Set the folders inside the data folder. Downloaded images and packages are
+# kept in a folder of their own and reused: old ones are deleted from it
+# automatically. The checksums folder holds the checksum and size of what was
+# written to each key, one file per key, so the key can be checked later with
+# verify. The receiver's folder holds its HTTPS certificate, key secrets and
+# approved machines.
+set_data_paths() {
+    CACHE_DIR="$DATA_DIR/cache"
+    SEEDS_DIR="$DATA_DIR/seeds"
+    CHECKSUMS_DIR="$DATA_DIR/checksums"
+    RECEIVER_DIR="$DATA_DIR/receiver"
+    CONTROLLER_DIR="$DATA_DIR/controller"
+}
+set_data_paths
 
 # Temporary folder of the current run, removed on exit.
 WORK_DIR=""
@@ -151,8 +168,21 @@ on_error() {
 }
 trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
 
+# Print a word quoted for the shell, so it can be copied into a command.
+shell_quote() {
+    case "$1" in
+        "" | *[!A-Za-z0-9_@%+=:,./-]*)
+            printf "'%s'\n" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+            ;;
+        *)
+            printf '%s\n' "$1"
+            ;;
+    esac
+}
+
 # Remove the temporary folder, whatever the outcome.
 cleanup() {
+    local status=$?
     if [ -n "$PENDING_KEY" ]; then
         hide_screen
         rm -f "$RECEIVER_DIR/keys/$PENDING_KEY.json"
@@ -163,6 +193,14 @@ cleanup() {
     fi
     if [ -n "$MANUAL_ISO" ]; then
         rm -f "$MANUAL_ISO"
+    fi
+    # With --once, the status is 0, 1 or 130, and approved.json only remains
+    # after a success.
+    if [ -n "$ONCE" ] && { [ "$status" -ne 0 ] || [ -z "$ONCE_DONE" ]; }; then
+        rm -f "$RECEIVER_DIR/approved.json"
+        if [ "$status" -ne 130 ]; then
+            exit 1
+        fi
     fi
 }
 trap cleanup EXIT
@@ -207,7 +245,7 @@ checks the codes typed on the machines booted with the key.
      installed after a single confirmation, with the system's package
      manager (brew, apt-get, dnf, pacman or zypper).
   2. Download the latest Alpine Linux "standard" image, verify its
-     signature, and keep it in local_resources/cache/ for the next runs.
+     signature, and keep it in the data folder (cache/) for the next runs.
   3. Generate the key's unique name.
   4. Download the packages added to the seed, with their dependencies.
   5. Build the seed's ISO, with the receiver's address and certificate.
@@ -222,11 +260,15 @@ checks the codes typed on the machines booted with the key.
   8. Start the receiver, until Ctrl-C. For each approved machine, it
      shows its description and the command to connect to it over SSH.
 
-The controller's SSH key is created once, in local_resources/controller/.
+The controller's SSH key is created once, in the data folder (controller/).
+The data folder is local_resources/, in the nexus-seed folder.
 
 Options:
   --receiver ADDRESS  IPv4 address at which machines reach this computer
                       (default: detected)
+  --data-dir DIR      Use DIR as the data folder, created if needed
+  --once              Stop after the first approved machine: see
+                      '$SCRIPT_NAME receiver --help'
   -h, --help          Show this help
 EOF
 }
@@ -237,10 +279,22 @@ Usage: $SCRIPT_NAME receiver [options]
 
 Start the receiver on this computer, until Ctrl-C. It checks the codes
 typed on the machines booted with the keys already created here, each on
-its own port. Approved machines are saved in local_resources/receiver/machines/.
+its own port. Approved machines are saved in the data folder, in
+receiver/machines/. The data folder is local_resources/, in the nexus-seed
+folder.
 
 Options:
-  -h, --help     Show this help
+  --data-dir DIR  Use DIR as the data folder, created if needed
+  --once          Stop after the first approved machine, whatever its key,
+                  and copy its record to receiver/approved.json in the data
+                  folder. A wrong code does not stop it.
+  -h, --help      Show this help
+
+Exit status with --once:
+  0    a machine was approved, and receiver/approved.json written
+  1    error, including a machine behind NAT, which SSH cannot reach
+  2    wrong command or option
+  130  stopped with Ctrl-C
 EOF
 }
 
@@ -253,7 +307,9 @@ from the receiver, with their TOTP secrets and checksums. Machines booted with a
 key are refused, even by a receiver already running.
 
 Options:
-  -h, --help     Show this help
+  --data-dir DIR  Use the keys of this data folder, instead of
+                  local_resources/ in the nexus-seed folder
+  -h, --help      Show this help
 EOF
 }
 
@@ -266,7 +322,9 @@ written: read it back and compare it with the checksum recorded when it was
 created. Do it before reusing a key that left your hands.
 
 Options:
-  -h, --help     Show this help
+  --data-dir DIR  Use the checksums of this data folder, instead of
+                  local_resources/ in the nexus-seed folder
+  -h, --help      Show this help
 EOF
 }
 
@@ -1321,6 +1379,7 @@ ensure_receiver_certificate() {
 # for the approved machines: account seed, this key, and the host keys
 # recorded by the receiver on approval.
 ensure_controller_key() {
+    local folder
     mkdir -p "$CONTROLLER_DIR"
     chmod 700 "$CONTROLLER_DIR"
     if [ ! -f "$CONTROLLER_DIR/id_ed25519" ]; then
@@ -1331,14 +1390,16 @@ ensure_controller_key() {
         fi
     fi
     touch "$CONTROLLER_DIR/known_hosts"
+    # In ssh_config paths, % starts a token: double it.
+    folder="${CONTROLLER_DIR//\%/%%}"
     cat >"$CONTROLLER_DIR/ssh_config" <<EOF
 # SSH client configuration for the machines approved by the receiver,
-# written by nexus-seed. Usage: ssh -F $CONTROLLER_DIR/ssh_config ADDRESS
+# written by nexus-seed. Usage: ssh -F $(shell_quote "$CONTROLLER_DIR/ssh_config") ADDRESS
 Host *
     User seed
-    IdentityFile "$CONTROLLER_DIR/id_ed25519"
+    IdentityFile "$folder/id_ed25519"
     IdentitiesOnly yes
-    UserKnownHostsFile "$CONTROLLER_DIR/known_hosts"
+    UserKnownHostsFile "$folder/known_hosts"
     StrictHostKeyChecking yes
 EOF
 }
@@ -1385,24 +1446,105 @@ register_key() {
     hide_screen
 }
 
-# Run the receiver in the foreground, until Ctrl-C. Once it is ready, it
-# prints the reminders given, then one to lock the screen.
+# Run the receiver in the foreground, until Ctrl-C, or until the first
+# approved machine with --once, which then exits with the receiver's status.
+# Once it is ready, it prints the reminders given, then one to lock the screen.
 # Arguments: reminders.
 run_receiver() {
+    local status=0
+    local -a options
+    options=()
+    if [ -n "$ONCE" ]; then
+        options+=(--once)
+    fi
+    if [ -n "$DATA_OPTION" ]; then
+        options+=(--full-paths)
+    fi
+
     info ""
     info "Boot a machine on the key, then type the code shown by your app."
-    info "To check a key meanwhile, run '$SCRIPT_NAME verify' in another terminal."
+    info "To check a key meanwhile, run '$SCRIPT_NAME verify$DATA_OPTION' in another terminal."
     if [ "$(uname -s)" = "Darwin" ]; then
         info "macOS may ask whether python3 may accept incoming connections: allow it."
     fi
     info ""
-    # Ctrl-C stops the receiver, not this script's cleanup.
-    trap - INT TERM
-    # In the nexus-seed folder, so the paths it shows are relative to it.
+    # Ctrl-C stops the receiver, not this script's cleanup. With --once, the
+    # script's trap stays: once the receiver stops, the status is 130.
+    if [ -z "$ONCE" ]; then
+        trap - INT TERM
+    fi
+    # In the nexus-seed folder, so the paths it shows are relative to it,
+    # without --data-dir.
     cd "$SCRIPT_DIR"
-    python3 "$RECEIVER_PROGRAM" serve "$RECEIVER_DIR" "$RECEIVER_ADDRESS" "$CONTROLLER_DIR" "$@" \
-        "Lock your screen whenever you step away from this computer." || true
+    python3 "$RECEIVER_PROGRAM" serve ${options[@]+"${options[@]}"} \
+        "$RECEIVER_DIR" "$RECEIVER_ADDRESS" "$CONTROLLER_DIR" "$@" \
+        "Lock your screen whenever you step away from this computer." || status=$?
     trap 'exit 130' INT TERM
+    if [ -n "$ONCE" ]; then
+        if [ "$status" -eq 0 ]; then
+            ONCE_DONE=1
+        fi
+        exit "$status"
+    fi
+}
+
+# --------------------------------------------------------------------------
+# Options
+# --------------------------------------------------------------------------
+
+# Set DATA_DIR_ARGUMENT from --data-dir.
+# Arguments: command, number of arguments left, value.
+data_dir_option() {
+    case "$2:$3" in
+        1:* | *: | *:-*) usage_error "$1: --data-dir needs a folder" ;;
+    esac
+    DATA_DIR_ARGUMENT="$3"
+}
+
+# Exit if a path cannot be written in the SSH configuration.
+check_data_dir() {
+    case "$1" in
+        *'"'* | *\\* | *'${'* | *$'\n'*)
+            die "the data folder's path cannot contain \", \\, \${ or a line break: $1"
+            ;;
+    esac
+}
+
+# Use the folder given with --data-dir, if any: create it, and make its path
+# absolute, from the folder the command was run in.
+use_data_dir() {
+    local dir="$DATA_DIR_ARGUMENT"
+    if [ -z "$dir" ]; then
+        return 0
+    fi
+    case "$dir" in
+        /*) ;;
+        *) dir="$PWD/$dir" ;;
+    esac
+    check_data_dir "$dir"
+    if ! mkdir -p "$dir" || ! dir="$(cd -P "$dir" && pwd -P)"; then
+        die "cannot create the data folder: $DATA_DIR_ARGUMENT"
+    fi
+    check_data_dir "$dir"
+    DATA_DIR="$dir"
+    DATA_OPTION=" --data-dir $(shell_quote "$dir")"
+    set_data_paths
+}
+
+# Prepare the data folder of a command that runs the receiver: show it, and
+# with --once, delete the approved.json of a previous run.
+# Arguments: 1 with --once, empty otherwise.
+start_data_dir() {
+    use_data_dir
+    if [ -n "$DATA_OPTION" ]; then
+        info "Data folder: $DATA_DIR"
+    fi
+    if [ -n "$1" ]; then
+        if ! rm -f "$RECEIVER_DIR/approved.json"; then
+            die "cannot delete $RECEIVER_DIR/approved.json"
+        fi
+        ONCE=1
+    fi
 }
 
 # --------------------------------------------------------------------------
@@ -1410,7 +1552,7 @@ run_receiver() {
 # --------------------------------------------------------------------------
 
 cmd_create() {
-    local address="" size
+    local address="" size once=""
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --receiver)
@@ -1419,6 +1561,13 @@ cmd_create() {
                 fi
                 address="$2"
                 shift
+                ;;
+            --data-dir)
+                data_dir_option create "$#" "${2:-}"
+                shift
+                ;;
+            --once)
+                once=1
                 ;;
             -h | --help)
                 usage_create
@@ -1431,6 +1580,7 @@ cmd_create() {
         shift
     done
 
+    start_data_dir "$once"
     if [ ! -t 0 ]; then
         die "create needs an interactive terminal, to write the key."
     fi
@@ -1472,8 +1622,17 @@ cmd_create() {
 }
 
 cmd_receiver() {
+    local once=""
+
     while [ "$#" -gt 0 ]; do
         case "$1" in
+            --data-dir)
+                data_dir_option receiver "$#" "${2:-}"
+                shift
+                ;;
+            --once)
+                once=1
+                ;;
             -h | --help)
                 usage_receiver
                 return 0
@@ -1482,12 +1641,18 @@ cmd_receiver() {
                 usage_error "receiver: unknown option '$1'"
                 ;;
         esac
+        shift
     done
 
+    start_data_dir "$once"
+
     if ! command -v python3 >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1; then
-        die "python3 or ssh-keygen is missing: run '$SCRIPT_NAME create' first, which installs them."
+        die "python3 or ssh-keygen is missing: run '$SCRIPT_NAME create$DATA_OPTION' first, which installs them."
     fi
     if [ ! -f "$RECEIVER_DIR/cert.pem" ] || ! ls "$RECEIVER_DIR"/keys/*.json >/dev/null 2>&1; then
+        if [ -n "$DATA_OPTION" ]; then
+            die "no key created in $DATA_DIR yet: run '$SCRIPT_NAME create$DATA_OPTION' first."
+        fi
         die "no key created on this computer yet: run '$SCRIPT_NAME create' first."
     fi
     ensure_controller_key
@@ -1505,6 +1670,10 @@ cmd_remove() {
 
     while [ "$#" -gt 0 ]; do
         case "$1" in
+            --data-dir)
+                data_dir_option remove "$#" "${2:-}"
+                shift
+                ;;
             -h | --help)
                 usage_remove
                 return 0
@@ -1513,19 +1682,26 @@ cmd_remove() {
                 usage_error "remove: unknown option '$1'"
                 ;;
         esac
+        shift
     done
+
+    use_data_dir
 
     if [ ! -t 0 ]; then
         die "remove needs an interactive terminal, to choose the keys."
     fi
     if ! command -v python3 >/dev/null 2>&1; then
-        die "python3 is missing: run '$SCRIPT_NAME create' first, which installs it."
+        die "python3 is missing: run '$SCRIPT_NAME create$DATA_OPTION' first, which installs it."
     fi
     if ! keys="$(python3 "$RECEIVER_PROGRAM" list-keys "$RECEIVER_DIR")"; then
         die "cannot read the receiver's keys in $RECEIVER_DIR/keys/"
     fi
     if [ -z "$keys" ]; then
-        info "No key created on this computer."
+        if [ -n "$DATA_OPTION" ]; then
+            info "No key created in $DATA_DIR."
+        else
+            info "No key created on this computer."
+        fi
         return 0
     fi
 
@@ -1588,6 +1764,10 @@ cmd_verify() {
 
     while [ "$#" -gt 0 ]; do
         case "$1" in
+            --data-dir)
+                data_dir_option verify "$#" "${2:-}"
+                shift
+                ;;
             -h | --help)
                 usage_verify
                 return 0
@@ -1596,7 +1776,10 @@ cmd_verify() {
                 usage_error "verify: unknown option '$1'"
                 ;;
         esac
+        shift
     done
+
+    use_data_dir
 
     if [ ! -t 0 ]; then
         die "verify needs an interactive terminal, to choose the key."
@@ -1618,6 +1801,9 @@ cmd_verify() {
         *) die "$KEY_DEVICE is not a nexus-seed key." ;;
     esac
     if [ ! -f "$CHECKSUMS_DIR/$name" ]; then
+        if [ -n "$DATA_OPTION" ]; then
+            die "no checksum recorded for key $name in $DATA_DIR: it was created on another computer or with another data folder, removed, or before verify existed. Create a new key."
+        fi
         die "no checksum recorded for key $name: it was created on another computer, removed, or before verify existed. Create a new key."
     fi
     read -r expected size <"$CHECKSUMS_DIR/$name"
@@ -1628,7 +1814,7 @@ cmd_verify() {
         die "cannot read the key."
     fi
     if [ "$actual" != "$expected" ]; then
-        die "key $name was MODIFIED since it was written. Do not boot any machine with it: remove it with '$SCRIPT_NAME remove' and discard the USB key."
+        die "key $name was MODIFIED since it was written. Do not boot any machine with it: remove it with '$SCRIPT_NAME remove$DATA_OPTION' and discard the USB key."
     fi
     info "Key $name is unchanged since it was written."
     offer_eject "$KEY_DEVICE"
