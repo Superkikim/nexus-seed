@@ -17,7 +17,7 @@
 set -Eeuo pipefail
 
 # Version of nexus-seed: update it for each release (docs/development.md).
-readonly VERSION="0.1.1"
+readonly VERSION="0.1.2"
 readonly REPOSITORY="https://github.com/Superkikim/nexus-seed"
 
 SCRIPT_NAME="${0##*/}"
