@@ -94,9 +94,9 @@ On approval, it saves the machine's record in `receiver/machines/`, sends its an
 | `2` | wrong command or option |
 | `130` | stopped with Ctrl-C, or SIGTERM |
 
-`create` still needs an interactive terminal; `receiver` does not. To stop it from a script, send `SIGTERM` to its whole process group: signalling the `nexus-seed` process alone does not stop the receiver, and a script's background jobs ignore Ctrl-C (`SIGINT`). Give it a process group of its own, so the signal does not reach your script:
+`create` still needs an interactive terminal; `receiver` does not. To stop it from a script, send `SIGTERM` to its whole process group: signalling the `nexus-seed` process alone does not stop the receiver, and a script's background jobs ignore Ctrl-C (`SIGINT`). Give it a process group of its own, so the signal does not reach your script. Ctrl-C on your script then no longer reaches the receiver: stop it yourself. In a Bash script:
 
-```sh
+```bash
 set -m                                            # one process group per background job
 ./nexus-seed receiver --data-dir ~/lab/seed-data --once &
 receiver=$!
