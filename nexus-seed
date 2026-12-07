@@ -261,7 +261,7 @@ checks the codes typed on the machines booted with the key.
      shows its description and the command to connect to it over SSH.
 
 The controller's SSH key is created once, in the data folder (controller/).
-The data folder is local_resources/, in the nexus-seed folder.
+By default, the data folder is local_resources/, in the nexus-seed folder.
 
 Options:
   --receiver ADDRESS  IPv4 address at which machines reach this computer
@@ -280,8 +280,8 @@ Usage: $SCRIPT_NAME receiver [options]
 Start the receiver on this computer, until Ctrl-C. It checks the codes
 typed on the machines booted with the keys already created here, each on
 its own port. Approved machines are saved in the data folder, in
-receiver/machines/. The data folder is local_resources/, in the nexus-seed
-folder.
+receiver/machines/. By default, the data folder is local_resources/, in the
+nexus-seed folder.
 
 Options:
   --data-dir DIR  Use DIR as the data folder, created if needed
@@ -294,7 +294,7 @@ Exit status with --once:
   0    a machine was approved, and receiver/approved.json written
   1    error, including a machine behind NAT, which SSH cannot reach
   2    wrong command or option
-  130  stopped with Ctrl-C
+  130  stopped with Ctrl-C, or SIGTERM
 EOF
 }
 
@@ -1463,7 +1463,12 @@ run_receiver() {
 
     info ""
     info "Boot a machine on the key, then type the code shown by your app."
-    info "To check a key meanwhile, run '$SCRIPT_NAME verify$DATA_OPTION' in another terminal."
+    if [ -n "$DATA_OPTION" ]; then
+        info "To check a key meanwhile, run this in another terminal:"
+        info "  $SCRIPT_NAME verify$DATA_OPTION"
+    else
+        info "To check a key meanwhile, run '$SCRIPT_NAME verify' in another terminal."
+    fi
     if [ "$(uname -s)" = "Darwin" ]; then
         info "macOS may ask whether python3 may accept incoming connections: allow it."
     fi
@@ -1495,9 +1500,9 @@ run_receiver() {
 # Set DATA_DIR_ARGUMENT from --data-dir.
 # Arguments: command, number of arguments left, value.
 data_dir_option() {
-    case "$2:$3" in
-        1:* | *: | *:-*) usage_error "$1: --data-dir needs a folder" ;;
-    esac
+    if [ "$2" -lt 2 ] || [ -z "$3" ] || [[ "$3" == -* ]]; then
+        usage_error "$1: --data-dir needs a folder"
+    fi
     DATA_DIR_ARGUMENT="$3"
 }
 

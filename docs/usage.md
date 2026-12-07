@@ -16,21 +16,6 @@ Exit status: `0` on success, `1` on error, `2` on a wrong command or option. Wit
 
 `create`, `receiver`, `remove` and `verify` accept `--data-dir DIR`: see [data folder](#data-folder).
 
-## Data folder
-
-`nexus-seed` keeps everything local in `local_resources/`, in its own folder, wherever you run it from: downloaded images and packages (`cache/`), ISOs to write yourself (`seeds/`), key checksums (`checksums/`), the receiver's data (`receiver/`) and the controller's SSH key and configuration (`controller/`). The other pages use these default paths.
-
-With `--data-dir DIR`, `DIR` replaces `local_resources/` for all of it:
-
-```sh
-./nexus-seed create --data-dir ~/lab/seed-data
-```
-
-- `DIR` is created if needed. A relative path starts from the folder you run the command in. Its path cannot contain `"`, `\`, `${` or a line break.
-- Keys belong to their data folder: give the same `--data-dir` to `receiver`, `remove` and `verify`.
-- `create` and `receiver` show the folder when they start, and absolute paths, so the `ssh -F` command they show works from anywhere.
-- It holds the TOTP secrets and the controller's private key: keep it private, and out of version control.
-
 ### create
 
 ```sh
@@ -74,13 +59,29 @@ Lists the USB keys. Choose one: it is read back (requires `sudo`) and compared w
 
 It also checks a key you wrote yourself. It cannot run in WSL, which does not see USB keys: create a new key instead.
 
+## Data folder
+
+`nexus-seed` keeps everything local in `local_resources/`, in its own folder, wherever you run it from: downloaded images and packages (`cache/`), ISOs to write yourself (`seeds/`), key checksums (`checksums/`), the receiver's data (`receiver/`) and the controller's SSH key and configuration (`controller/`). Elsewhere, the documentation uses these default paths.
+
+With `--data-dir DIR`, `DIR` replaces `local_resources/` for all of it:
+
+```sh
+./nexus-seed create --data-dir ~/lab/seed-data
+```
+
+- `DIR` is created if needed. A relative path starts from the folder you run the command in. Its path cannot contain `"`, `\`, `${` or a line break.
+- Keys belong to their data folder: give the same `--data-dir` to `receiver`, `remove` and `verify`.
+- `create` and `receiver` show the folder when they start, and absolute paths, so the `ssh -F` command they show works from anywhere.
+- Use a folder of its own: in its `cache/`, `nexus-seed` deletes old images and packages.
+- It holds the TOTP secrets and the controller's private key: keep it private, and out of version control.
+
 ## Running from a script
 
 With `--once`, the receiver started by `create` or `receiver` stops after the first approved machine, whatever its key. A wrong code does not stop it.
 
 ```sh
-if ./nexus-seed receiver --data-dir seed-data --once; then
-    cat seed-data/receiver/approved.json
+if ./nexus-seed receiver --data-dir ~/lab/seed-data --once; then
+    cat ~/lab/seed-data/receiver/approved.json
 fi
 ```
 
@@ -91,9 +92,17 @@ On approval, it saves the machine's record in `receiver/machines/`, sends its an
 | `0` | a machine was approved, answered, and `approved.json` written |
 | `1` | error, explained on standard error. This includes quitting `create` before the end, and a machine behind NAT: it is approved and recorded, but SSH cannot reach it, so `approved.json` is not written |
 | `2` | wrong command or option |
-| `130` | stopped with Ctrl-C |
+| `130` | stopped with Ctrl-C, or SIGTERM |
 
-`create` still needs an interactive terminal; `receiver` does not. To stop it from a script, send the signal to its whole process group, as Ctrl-C does: signalling the `nexus-seed` process alone does not stop the receiver.
+`create` still needs an interactive terminal; `receiver` does not. To stop it from a script, send `SIGTERM` to its whole process group: signalling the `nexus-seed` process alone does not stop the receiver, and a script's background jobs ignore Ctrl-C (`SIGINT`). Give it a process group of its own, so the signal does not reach your script:
+
+```sh
+set -m                                            # one process group per background job
+./nexus-seed receiver --data-dir ~/lab/seed-data --once &
+receiver=$!
+# ...
+kill -TERM -- "-$receiver"
+```
 
 ## Operator workflow
 
