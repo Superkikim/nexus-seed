@@ -6,9 +6,14 @@ Python 3 standard library only. Started by nexus-seed:
     nexus-seed-receiver pick-port                   print a random free port
     nexus-seed-receiver list-keys DATA_DIR          print the keys and their creation dates
     nexus-seed-receiver add-key DATA_DIR NAME PORT  create a key's TOTP secret, print its otpauth URI
-    nexus-seed-receiver serve DATA_DIR ADDRESS CONTROLLER_DIR [REMINDER...]
+    nexus-seed-receiver serve [--once] [--full-paths] DATA_DIR ADDRESS CONTROLLER_DIR [REMINDER...]
                                                     listen on the port of every key,
                                                     then print the reminders
+
+With --once, serve stops after the first approved machine: it copies its
+record to DATA_DIR/approved.json and exits with status 0, or with status 1
+on error or when the machine is behind NAT. Ctrl-C then exits with 130.
+With --full-paths, the paths shown are absolute.
 
 Each key has its own random port: the receiver only accepts a key's
 requests on that port.
@@ -25,8 +30,10 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
+import shlex
 import socket
 import ssl
 import struct
@@ -168,19 +175,27 @@ def details(request):
     return lines
 
 
-def connect(request, client, ssh_config):
-    """How to connect to an approved machine: the command, or why it cannot work.
-    A machine that does not have the address its request came from is behind
-    network address translation (NAT): the controller cannot reach it."""
+def nat_addresses(request, client):
+    """The machine's own addresses when it is behind network address translation
+    (NAT), that is when they do not include the one its request came from: the
+    controller cannot reach it. Empty otherwise."""
     machine = request.get("machine") if isinstance(request.get("machine"), dict) else {}
     addresses = [interface.get("ip") for interface in machine.get("interfaces") or []
                  if isinstance(interface, dict) and interface.get("ip")]
-    if addresses and client not in addresses:
+    return [] if client in addresses else addresses
+
+
+def connect(request, client, ssh_config):
+    """How to connect to an approved machine: the command, or why it cannot work."""
+    addresses = nat_addresses(request, client)
+    if addresses:
         return ["Warning: the machine is behind NAT (its address: %s, seen as %s)."
-                % (", ".join(addresses), client),
+                % (", ".join(str(address) for address in addresses), client),
                 "         The controller cannot reach it directly: SSH will not work as is."]
-    return ["Open a terminal in the nexus-seed folder on this computer and use this command to connect:",
-            "  ssh -F %s %s" % (ssh_config, client)]
+    # A relative path only works from the nexus-seed folder.
+    where = ("Use this command on this computer to connect:" if Path(ssh_config).is_absolute()
+             else "Open a terminal in the nexus-seed folder on this computer and use this command to connect:")
+    return [where, "  ssh -F %s %s" % (shlex.quote(ssh_config), client)]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -190,6 +205,12 @@ class Handler(BaseHTTPRequestHandler):
     failures = {}    # key name -> (failures in a row, time of the last one)
     lock = threading.Lock()
     timeout = 15
+    full_paths = False
+    once = False
+    claimed = False                 # with --once, a machine was approved
+    finished = threading.Event()    # set when the receiver must stop
+    approver = None                 # with --once, the thread that approved it
+    error = None                    # with --once, why it failed
 
     def log_message(self, *args):
         pass  # only approvals and refusals are printed
@@ -246,7 +267,37 @@ class Handler(BaseHTTPRequestHandler):
                 log("REJECTED  key %s, from %s: wrong code" % (name, client))
                 return self.reply(403)
             self.failures.pop(name, None)
+            if self.once:
+                if Handler.claimed:
+                    # The receiver is stopping: no answer.
+                    self.close_connection = True
+                    return
+                Handler.claimed = True
 
+        if not self.once:
+            self.accept(request, name, client)
+            return
+        Handler.approver = threading.current_thread()
+        try:
+            record = self.accept(request, name, client)
+            # The whole answer is sent before the receiver can stop.
+            self.wfile.flush()
+            addresses = nat_addresses(request, client)
+            if addresses:
+                Handler.error = ("machine %s is behind NAT: the controller cannot reach it over SSH."
+                                 % client)
+            else:
+                approved = self.data_dir / "approved.json"
+                partial = self.data_dir / "approved.json.tmp"
+                partial.write_bytes(record.read_bytes())
+                os.replace(partial, approved)
+        except Exception as error:
+            Handler.error = "the approval of machine %s failed: %s" % (client, error)
+        finally:
+            Handler.finished.set()
+
+    def accept(self, request, name, client):
+        """Record an approved machine, show it and answer it. Returns its record."""
         machines = self.data_dir / "machines"
         machines.mkdir(exist_ok=True)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -267,27 +318,32 @@ class Handler(BaseHTTPRequestHandler):
         print(flush=True)
         log("APPROVED  key %s, machine %s" % (name, client))
         print(flush=True)
-        for line in details(request) + ["", "Record        " + shorten(record), ""] + connect(
-                request, client, shorten(self.controller_dir / "ssh_config")):
+        show = str if self.full_paths else shorten
+        for line in details(request) + ["", "Record        " + show(record), ""] + connect(
+                request, client, show(self.controller_dir / "ssh_config")):
             print(("              " + line).rstrip(), flush=True)
         print(flush=True)
         public_key = (self.controller_dir / "id_ed25519.pub").read_text().split()
-        return self.reply(200, {"approved": True, "controller": self.address,
-                                "ssh_authorized_key": "%s %s nexus-seed-controller"
-                                % (public_key[0], public_key[1])})
+        self.reply(200, {"approved": True, "controller": self.address,
+                         "ssh_authorized_key": "%s %s nexus-seed-controller"
+                         % (public_key[0], public_key[1])})
+        return record
 
 
 def shorten(path):
     """A path relative to the current folder when inside it, absolute otherwise.
-    nexus-seed runs the receiver in its own folder."""
+    nexus-seed runs the receiver in its own folder. Not used with --full-paths."""
     try:
         return str(Path(path).resolve().relative_to(Path.cwd()))
     except ValueError:
         return str(path)
 
 
-def serve(data_dir, address, controller_dir, reminders):
-    """Listen on the port of every key, until Ctrl-C."""
+def serve(data_dir, address, controller_dir, reminders, once=False, full_paths=False):
+    """Listen on the port of every key, until Ctrl-C, or with once until the
+    first approved machine."""
+    Handler.once = once
+    Handler.full_paths = full_paths
     Handler.data_dir = data_dir
     Handler.controller_dir = controller_dir
     Handler.address = address
@@ -314,19 +370,30 @@ def serve(data_dir, address, controller_dir, reminders):
     if not servers:
         sys.exit("cannot listen on any port")
 
-    log("Receiver ready. Press Ctrl-C to stop.")
+    log("Receiver ready. %sPress Ctrl-C to stop."
+        % ("It stops after the first approved machine. " if once else ""))
     print(flush=True)
     if reminders:
         for reminder in reminders:
             print("          %s" % reminder, flush=True)
         print(flush=True)
     try:
-        threading.Event().wait()
+        Handler.finished.wait()
+        # Only with once: let the approving connection be closed. The servers
+        # are not shut down, which could wait for another client forever.
+        Handler.approver.join(Handler.timeout)
     except KeyboardInterrupt:
         print()
-        for server in servers:
-            server.shutdown()
+        if not once:
+            for server in servers:
+                server.shutdown()
         log("Receiver stopped.")
+        if once:
+            sys.exit(130)
+        return
+    log("Receiver stopped.")
+    if Handler.error:
+        sys.exit("nexus-seed: error: %s" % Handler.error)
 
 
 def list_keys(data_dir):
@@ -344,8 +411,15 @@ def main(args):
         list_keys(Path(args[1]))
     elif len(args) == 4 and args[0] == "add-key":
         add_key(Path(args[1]), args[2], int(args[3]))
-    elif len(args) >= 4 and args[0] == "serve":
-        serve(Path(args[1]), args[2], Path(args[3]), args[4:])
+    elif args and args[0] == "serve":
+        args = args[1:]
+        options = set()
+        while args and args[0] in ("--once", "--full-paths"):
+            options.add(args.pop(0))
+        if len(args) < 3:
+            sys.exit(__doc__)
+        serve(Path(args[0]), args[1], Path(args[2]), args[3:],
+              once="--once" in options, full_paths="--full-paths" in options)
     else:
         sys.exit(__doc__)
 

@@ -52,9 +52,11 @@ Hardware details are declared by the machine and can be faked: use them for info
 
 On approval, the receiver:
 
-- saves the request, with the machine's address and the approval time, in `local_resources/receiver/machines/<key>-<time>.json`, for your tool to read;
+- saves the request, with the machine's address and the approval time, in `local_resources/receiver/machines/<key>-<time>.json`, for your tool to read (`local_resources/` is the default [data folder](usage.md#data-folder));
 - records the machine's host key for its address in `local_resources/controller/known_hosts`;
 - shows the machine's description and the command to connect to it, or a warning when the machine is behind NAT: its own addresses do not include the one its request came from, so the controller cannot reach it directly.
+
+With `--once`, the receiver then copies this record to `receiver/approved.json`, unless the machine is behind NAT, and stops: see [running from a script](usage.md#running-from-a-script).
 
 The seed then accepts SSH connections from the `controller` address only, to the `seed` account with the `ssh_authorized_key` only.
 

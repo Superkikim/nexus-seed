@@ -56,7 +56,7 @@ On macOS, Homebrew is not installed for you: see [brew.sh](https://brew.sh). It 
 ## Disk space
 
 The Alpine Linux base image, about 400 MB, and the seed's packages, about 7 MB, are downloaded once and kept in `local_resources/cache/`, in the nexus-seed folder. They are replaced when Alpine publishes new versions.
-`local_resources/` holds everything local to your copy of nexus-seed, and is ignored by Git. You can keep your own files there too, but not in `cache/`: nexus-seed deletes old images from it.
+`local_resources/` holds everything local to your copy of nexus-seed, and is ignored by Git. `--data-dir` uses [another folder](usage.md#data-folder) instead. You can keep your own files there too, but not in `cache/`: nexus-seed deletes old images from it.
 
 ## On site
 

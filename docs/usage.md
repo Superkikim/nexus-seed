@@ -12,12 +12,14 @@
 ./nexus-seed <command> --help   # help on a command
 ```
 
-Exit status: `0` on success, `1` on error, `2` on a wrong command or option.
+Exit status: `0` on success, `1` on error, `2` on a wrong command or option. With `--once`, see [running from a script](#running-from-a-script).
+
+`create`, `receiver`, `remove` and `verify` accept `--data-dir DIR`: see [data folder](#data-folder).
 
 ### create
 
 ```sh
-./nexus-seed create [--receiver ADDRESS]
+./nexus-seed create [--receiver ADDRESS] [--data-dir DIR] [--once]
 ```
 
 1. Builds a seed for a new key, with the address of this computer, which runs the receiver. The address is detected; give it with `--receiver` if needed.
@@ -32,7 +34,7 @@ On macOS, the system may ask whether `python3` may accept incoming connections: 
 ### receiver
 
 ```sh
-./nexus-seed receiver
+./nexus-seed receiver [--data-dir DIR] [--once]
 ```
 
 Starts the receiver again, for all the keys created on this computer, until Ctrl-C. It prints each machine that boots with a key, then each approval and refusal. Approved machines are saved in `local_resources/receiver/machines/`.
@@ -42,7 +44,7 @@ The keys only work while this computer keeps the address they were created with.
 ### remove
 
 ```sh
-./nexus-seed remove
+./nexus-seed remove [--data-dir DIR]
 ```
 
 Lists the keys created on this computer. Choose the ones to remove by their numbers, separated by commas (`1,3`), then confirm. Their TOTP secrets and checksums are deleted, and machines booted with them are refused, even by a receiver already running. Then delete their entries from your authenticator app. The USB keys can be written again with `create`.
@@ -50,12 +52,57 @@ Lists the keys created on this computer. Choose the ones to remove by their numb
 ### verify
 
 ```sh
-./nexus-seed verify
+./nexus-seed verify [--data-dir DIR]
 ```
 
 Lists the USB keys. Choose one: it is read back (requires `sudo`) and compared with the checksum recorded when it was created on this computer. Do it before reusing a key that left your hands: see [security](security.md#checking-a-key). A modified key must not be used: remove it and discard the USB key.
 
 It also checks a key you wrote yourself. It cannot run in WSL, which does not see USB keys: create a new key instead.
+
+## Data folder
+
+`nexus-seed` keeps everything local in `local_resources/`, in its own folder, wherever you run it from: downloaded images and packages (`cache/`), ISOs to write yourself (`seeds/`), key checksums (`checksums/`), the receiver's data (`receiver/`) and the controller's SSH key and configuration (`controller/`). Elsewhere, the documentation uses these default paths.
+
+With `--data-dir DIR`, `DIR` replaces `local_resources/` for all of it:
+
+```sh
+./nexus-seed create --data-dir ~/lab/seed-data
+```
+
+- `DIR` is created if needed. A relative path starts from the folder you run the command in. Its path cannot contain `"`, `\`, `${` or a line break.
+- Keys belong to their data folder: give the same `--data-dir` to `receiver`, `remove` and `verify`.
+- `create` and `receiver` show the folder when they start, and absolute paths, so the `ssh -F` command they show works from anywhere.
+- Use a folder of its own: in its `cache/`, `nexus-seed` deletes old images and packages.
+- It holds the TOTP secrets and the controller's private key: keep it private, and out of version control.
+
+## Running from a script
+
+With `--once`, the receiver started by `create` or `receiver` stops after the first approved machine, whatever its key. A wrong code does not stop it.
+
+```sh
+if ./nexus-seed receiver --data-dir ~/lab/seed-data --once; then
+    cat ~/lab/seed-data/receiver/approved.json
+fi
+```
+
+On approval, it saves the machine's record in `receiver/machines/`, sends its answer to the machine, copies the record to `receiver/approved.json` in the data folder, then stops. `approved.json` is deleted when a command with `--once` starts, and written in one step: it only exists if that run succeeded. The machine's address is in its `address` field.
+
+| Exit status with `--once` | Meaning |
+|---|---|
+| `0` | a machine was approved, answered, and `approved.json` written |
+| `1` | error, explained on standard error. This includes quitting `create` before the end, and a machine behind NAT: it is approved and recorded, but SSH cannot reach it, so `approved.json` is not written |
+| `2` | wrong command or option |
+| `130` | stopped with Ctrl-C, or SIGTERM |
+
+`create` still needs an interactive terminal; `receiver` does not. To stop it from a script, send `SIGTERM` to its whole process group: signalling the `nexus-seed` process alone does not stop the receiver, and a script's background jobs ignore Ctrl-C (`SIGINT`). Give it a process group of its own, so the signal does not reach your script. Ctrl-C on your script then no longer reaches the receiver: stop it yourself. In a Bash script:
+
+```bash
+set -m                                            # one process group per background job
+./nexus-seed receiver --data-dir ~/lab/seed-data --once &
+receiver=$!
+# ...
+kill -TERM -- "-$receiver"
+```
 
 ## Operator workflow
 
