@@ -253,6 +253,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/api/v1/boot":
             log("BOOTED    key %s, machine %s: waiting for the code" % (name, client))
+            print('\n          ✅ The machine has booted on the USB key. On its screen, type the code of\n'
+                  '          "%s: %s" from your authenticator app.\n' % (ISSUER, name), flush=True)
             return self.reply(200, {"received": True})
         return self.approve(request, name, code, key["secret"], client)
 
