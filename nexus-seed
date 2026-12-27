@@ -519,6 +519,14 @@ download() {
         --tlsv1.2 --retry 3 "$@"
 }
 
+# Print why a download failed, and what to check, and exit with status 1.
+# Arguments: the error message, the URL of the server.
+die_download() {
+    local server="${2#https://}"
+
+    die "$1. ${server%%/*} may not be available: check it on the Internet, and your own connection, then run the command again."
+}
+
 # Import the Alpine signing key into a temporary GnuPG home, so the user's
 # keyring is never touched, and check its fingerprint. Exits on failure,
 # before anything is downloaded or deleted. Sets GNUPG_DIR.
@@ -560,7 +568,7 @@ fetch_base_image() {
 
     info "Checking the latest Alpine Linux image..."
     if ! download --silent --show-error -o "$releases" "$ALPINE_RELEASES_URL/latest-releases.yaml"; then
-        die "cannot download the list of Alpine images from $ALPINE_RELEASES_URL"
+        die_download "cannot download the list of Alpine images" "$ALPINE_RELEASES_URL"
     fi
 
     # The list is not signed: it only gives the file name, constrained by the
@@ -574,7 +582,7 @@ fetch_base_image() {
 
     signature="$WORK_DIR/$name.asc"
     if ! download --silent --show-error -o "$signature" "$ALPINE_RELEASES_URL/$name.asc"; then
-        die "cannot download the signature of $name"
+        die_download "cannot download the signature of $name" "$ALPINE_RELEASES_URL"
     fi
 
     mkdir -p "$CACHE_DIR"
@@ -596,7 +604,7 @@ fetch_base_image() {
     if ! download --continue-at - --progress-bar -o "$part" "$ALPINE_RELEASES_URL/$name"; then
         # An already complete file cannot be resumed: check it before giving up.
         if [ ! -f "$part" ] || ! signature_is_valid "$part" "$signature"; then
-            die "the download of $name failed. Run the command again to resume it."
+            die_download "the download of $name failed, and will resume where it stopped" "$ALPINE_RELEASES_URL"
         fi
     fi
 
@@ -769,7 +777,7 @@ fetch_packages() {
         mkdir -p "$PACKAGES_DIR/$repo/x86_64"
         if ! download --silent --show-error -o "$PACKAGES_DIR/$repo/x86_64/APKINDEX.tar.gz" \
             "$ALPINE_MIRROR/$ALPINE_BRANCH/$repo/x86_64/APKINDEX.tar.gz"; then
-            die "cannot download the index of the Alpine $repo repository"
+            die_download "cannot download the index of the Alpine $repo repository" "$ALPINE_MIRROR"
         fi
         if ! tar -xzOf "$PACKAGES_DIR/$repo/x86_64/APKINDEX.tar.gz" APKINDEX \
             >"$WORK_DIR/APKINDEX.$repo" 2>/dev/null; then
@@ -790,7 +798,7 @@ fetch_packages() {
             mkdir -p "$cache/$repo"
             if ! download --silent --show-error -o "$cached.part" \
                 "$ALPINE_MIRROR/$ALPINE_BRANCH/$repo/x86_64/$file"; then
-                die "cannot download the package $file"
+                die_download "cannot download the package $file" "$ALPINE_MIRROR"
             fi
             if [ "$(file_size "$cached.part")" != "$size" ]; then
                 rm -f "$cached.part"
