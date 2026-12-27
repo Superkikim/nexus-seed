@@ -195,7 +195,10 @@ cleanup() {
         rm -f "$MANUAL_ISO"
     fi
     # With --once, the status is 0, 1 or 130, and approved.json only remains
-    # after a success.
+    # after a success. booted.json only serves while the receiver runs.
+    if [ -n "$ONCE" ]; then
+        rm -f "$RECEIVER_DIR/booted.json"
+    fi
     if [ -n "$ONCE" ] && { [ "$status" -ne 0 ] || [ -z "$ONCE_DONE" ]; }; then
         rm -f "$RECEIVER_DIR/approved.json"
         if [ "$status" -ne 130 ]; then
@@ -1537,7 +1540,7 @@ use_data_dir() {
 }
 
 # Prepare the data folder of a command that runs the receiver: show it, and
-# with --once, delete the approved.json of a previous run.
+# with --once, delete the approved.json and booted.json of a previous run.
 # Arguments: 1 with --once, empty otherwise.
 start_data_dir() {
     use_data_dir
@@ -1545,8 +1548,8 @@ start_data_dir() {
         info "Data folder: $DATA_DIR"
     fi
     if [ -n "$1" ]; then
-        if ! rm -f "$RECEIVER_DIR/approved.json"; then
-            die "cannot delete $RECEIVER_DIR/approved.json"
+        if ! rm -f "$RECEIVER_DIR/approved.json" "$RECEIVER_DIR/booted.json"; then
+            die "cannot delete approved.json or booted.json in $RECEIVER_DIR"
         fi
         ONCE=1
     fi

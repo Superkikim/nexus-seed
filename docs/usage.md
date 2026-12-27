@@ -87,6 +87,8 @@ fi
 
 On approval, it saves the machine's record in `receiver/machines/`, sends its answer to the machine, copies the record to `receiver/approved.json` in the data folder, then stops. `approved.json` is deleted when a command with `--once` starts, and written in one step: it only exists if that run succeeded. The machine's address is in its `address` field.
 
+Before that, as soon as a machine has booted and waits for its code, the receiver writes `receiver/booted.json`: the key's name (`seed_id`), the machine's address (`address`) and the time (`booted`). It is written again if another machine boots, and deleted when the command starts and when it ends: while the receiver runs, your script can tell a machine that boots from one that waits for its code.
+
 | Exit status with `--once` | Meaning |
 |---|---|
 | `0` | a machine was approved, answered, and `approved.json` written |
