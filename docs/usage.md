@@ -111,7 +111,7 @@ kill -TERM -- "-$receiver"
 1. Run `./nexus-seed create`, write the key, scan its QR code. The receiver starts.
 2. Plug the network cable and the USB key into a machine, and power it on.
 3. Choose the USB key in the boot menu (often `F11` or `F12`). Secure Boot must be [disabled](installation.md#on-site).
-4. The receiver prints that the machine has booted. The screen shows the key's name and the machine's address, and once the receiver is reached, asks for a code. If it cannot be reached, the screen says why and what to check, and tries again when you press Enter. Type the current code for that key from your authenticator app.
+4. The receiver prints that the machine has booted, and which entry of your authenticator app gives the code: `nexus-seed: <name>`. The screen shows the key's name and the machine's address, and once the receiver is reached, asks for a code. If it cannot be reached, the screen says why and what to check, and tries again when you press Enter. Type the current code for that key from your authenticator app.
 5. The screen shows `APPROVED` and accepts SSH connections from the controller, or shows why the code was refused and asks again. The receiver shows the machine's description and the command to connect to it.
 6. Leave the USB key plugged in until your tool has finished with the machine: the seed may still load drivers from it. Then move it to the next machine.
 

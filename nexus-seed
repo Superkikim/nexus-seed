@@ -290,7 +290,8 @@ Options:
   --data-dir DIR  Use DIR as the data folder, created if needed
   --once          Stop after the first approved machine, whatever its key,
                   and copy its record to receiver/approved.json in the data
-                  folder. A wrong code does not stop it.
+                  folder. A wrong code does not stop it. Before that, write
+                  receiver/booted.json as soon as a machine has booted.
   -h, --help      Show this help
 
 Exit status with --once:
