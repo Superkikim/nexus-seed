@@ -13,6 +13,7 @@ Python 3 standard library only. Started by nexus-seed:
 With --once, serve stops after the first approved machine: it copies its
 record to DATA_DIR/approved.json and exits with status 0, or with status 1
 on error or when the machine is behind NAT. Ctrl-C then exits with 130.
+Before that, each machine that boots is written to DATA_DIR/booted.json.
 With --full-paths, the paths shown are absolute.
 
 Each key has its own random port: the receiver only accepts a key's
@@ -112,6 +113,10 @@ def log(message):
     print("%s  %s" % (datetime.now().strftime("%H:%M:%S"), message), flush=True)
 
 
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def size(value, unit, step):
     """A size in bytes, in the largest unit below it: GB with step 1000, GiB with 1024."""
     try:
@@ -204,6 +209,7 @@ class Handler(BaseHTTPRequestHandler):
     address = None
     failures = {}    # key name -> (failures in a row, time of the last one)
     lock = threading.Lock()
+    publishing = threading.Lock()
     timeout = 15
     full_paths = False
     once = False
@@ -252,7 +258,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403)
 
         if self.path == "/api/v1/boot":
+            if self.once:
+                self.publish("booted.json", {"seed_id": name, "address": client, "booted": now()})
             log("BOOTED    key %s, machine %s: waiting for the code" % (name, client))
+            print('\n          ✅ The machine has booted on the USB key. On its screen, type the code of\n'
+                  '          "%s: %s" from your authenticator app.\n' % (ISSUER, name), flush=True)
             return self.reply(200, {"received": True})
         return self.approve(request, name, code, key["secret"], client)
 
@@ -287,14 +297,18 @@ class Handler(BaseHTTPRequestHandler):
                 Handler.error = ("machine %s is behind NAT: the controller cannot reach it over SSH."
                                  % client)
             else:
-                approved = self.data_dir / "approved.json"
-                partial = self.data_dir / "approved.json.tmp"
-                partial.write_bytes(record.read_bytes())
-                os.replace(partial, approved)
+                self.publish("approved.json", json.loads(record.read_text()))
         except Exception as error:
             Handler.error = "the approval of machine %s failed: %s" % (client, error)
         finally:
             Handler.finished.set()
+
+    def publish(self, name, record):
+        """Write a record for the script that runs the receiver, in one step."""
+        with self.publishing:
+            partial = self.data_dir / (name + ".tmp")
+            partial.write_text(json.dumps(record, indent=2) + "\n")
+            os.replace(partial, self.data_dir / name)
 
     def accept(self, request, name, client):
         """Record an approved machine, show it and answer it. Returns its record."""
@@ -303,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         request.pop("code", None)
         request["address"] = client
-        request["approved"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        request["approved"] = now()
         record = machines / ("%s-%s.json" % (name, stamp))
         record.write_text(json.dumps(request, indent=2) + "\n")
 
@@ -377,6 +391,7 @@ def serve(data_dir, address, controller_dir, reminders, once=False, full_paths=F
         for reminder in reminders:
             print("          %s" % reminder, flush=True)
         print(flush=True)
+    log("WAITING   for a machine to boot on the USB key...")
     try:
         Handler.finished.wait()
         # Only with once: let the approving connection be closed. The servers
