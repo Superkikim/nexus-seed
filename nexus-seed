@@ -1474,7 +1474,10 @@ run_receiver() {
 
     info ""
     info "Boot a machine on the key, then type the code shown by your app."
-    if [ -n "$DATA_OPTION" ]; then
+    # With --once, a script runs it for one machine, which has the key.
+    if [ -n "$ONCE" ]; then
+        :
+    elif [ -n "$DATA_OPTION" ]; then
         info "To check a key meanwhile, run this in another terminal:"
         info "  $SCRIPT_NAME verify$DATA_OPTION"
     else
